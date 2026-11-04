@@ -1,4 +1,5 @@
 import { TZDate } from "@date-fns/tz";
+import { format } from "date-fns";
 
 /** Every date the app shows or derives is in Houston time. */
 export const APP_TIME_ZONE = "America/Chicago";
@@ -24,4 +25,19 @@ export function appZoneDateTime(
   return new Date(
     new TZDate(year, monthIndex, day, hours, minutes, seconds, ms, APP_TIME_ZONE).getTime(),
   );
+}
+
+/** "Wednesday, Nov 4" in Houston time. Same output on server and client (no hydration mismatch). */
+export function formatGameDate(iso: string): string {
+  return format(toAppZone(new Date(iso)), "EEEE, MMM d");
+}
+
+/** "6:30 PM" in Houston time. */
+export function formatGameTime(iso: string): string {
+  return format(toAppZone(new Date(iso)), "h:mm a");
+}
+
+/** "Tue 11:59 PM" in Houston time. */
+export function formatShortDayTime(iso: string): string {
+  return format(toAppZone(new Date(iso)), "EEE h:mm a");
 }

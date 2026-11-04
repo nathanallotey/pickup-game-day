@@ -219,7 +219,7 @@ Mobile-first; everything a player needs is on **one page**: the game day link.
 
 1. **Scaffold** ✅: Next.js 16 (TS, Tailwind v4, App Router, `src/`), Supabase clients, env validation, first SQL migration with RLS, git. Still to do in Phase 2: Drizzle schema mirroring the migration, Vercel project.
 2. **Rules engine**: `lib/line/*` with full tests (no UI yet).
-3. **Player flow**: `/g/[code]`, sign-up, device cookie, Yes/No, +1, live count via Realtime.
+3. **Player flow** ✅: `/g/[code]`, sign-up, device cookie, returning lookup, I'm In / I'm Out, +1, live count via Realtime (+ focus/poll fallback). Emails from line events still to do in phase 6.
 4. **Login + create**: magic link (admins, and players when the setting is on), create (single + recurring), settings.
 5. **Game day**: "I'm here" check-in, attendance checklist, walk-ins, 5v5/4v4 choice, game 1 teams, winner tap, rotation, up next.
 6. **Email**: Resend domain verification, Supabase Auth SMTP through Resend, three templates, `email_log`.

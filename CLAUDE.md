@@ -17,7 +17,7 @@ Web app for a pickup basketball group (~32 players). Players open a game day lin
 - **Resend** + React Email for email. Supabase Auth SMTP also goes through Resend.
 - **Vercel** hosting. **Vitest** for tests. **zod** v4 for validation. **libphonenumber-js** for phones. **@date-fns/tz** for time zones.
 - Package manager: **npm** (pnpm/corepack aren't installed on this machine).
-- Env: `src/lib/env.ts` (`serverEnv()`, server only, zod-validated) and `src/lib/public-env.ts` (NEXT_PUBLIC_* only). Every new key goes in `.env.example` too. `ADMIN_EMAILS` holds owners; co-admins live in the `admins` table.
+- Env: `src/lib/env.ts` (`appEnv()`, `dbEnv()`, `supabaseEnv()`, `emailEnv()`, each validated on first use so one missing feature's keys don't break the others; server only) and `src/lib/public-env.ts` (NEXT_PUBLIC_* only). Every new key goes in `.env.example` too. `ADMIN_EMAILS` holds owners; co-admins live in the `admins` table.
 
 ## Product rules (summary of SPEC.md)
 
@@ -72,7 +72,10 @@ Web app for a pickup basketball group (~32 players). Players open a game day lin
 - Realtime: clients subscribe to UPDATEs on their `game_days` row only, then refetch `/api/g/[code]/state`. Also refetch on `visibilitychange`/focus (phones drop sockets).
 - **Never send phone numbers, emails, age, or birth month/year to the browser** except a player's own data on `/me`. Public payloads are built by one sanitizer function.
 - RLS enabled on every table. `anon` may SELECT only `game_days` and `locations`. The service-role key and DB URL are server-only.
-- Server Actions: validate with zod, identify the caller (device cookie or admin session), call a service. No business logic in components or actions.
+- Server Actions: validate with zod, identify the caller (device cookie or admin session), call a service. No business logic in components or actions. Actions return `ActionResult` with the fresh `GameDayState` so the tapping phone updates instantly.
+- Browser-bound game day data is built only by `buildGameDayState()` in `src/lib/game-day/public-state.ts` from the narrow `RosterRow` select in `load-state.ts`. Never widen that select with private columns.
+- Device identity: `src/lib/identity.ts` (httpOnly HMAC-signed `pgd_player` cookie, 400 days). Returning lookup by phone/email in `src/lib/services/players.ts`.
+- Next 16 + `cacheComponents`: anything reading cookies/DB in a page goes inside `<Suspense>`.
 - No magic numbers: roster size (10), reduced minimum (8), team sizes (5/4), height threshold (7) come from `app_settings` / constants in `lib/line/constants.ts`.
 
 ## Mobile-first UI conventions
@@ -99,7 +102,9 @@ Web app for a pickup basketball group (~32 players). Players open a game day lin
 ## Commands
 
 ```
-npm run dev        # local dev, http://localhost:3000
+npm run dev        # local dev against .env.local (real Supabase), http://localhost:3000
+npm run db:local   # in-memory Postgres (PGlite) on :54329 with migrations + scripts/dev-seed.sql
+npm run dev:local  # the app pointed at db:local (no Realtime/Auth; page falls back to polling)
 npm run build
 npm test           # vitest run
 npm run typecheck  # tsc --noEmit

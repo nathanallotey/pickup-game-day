@@ -2,14 +2,14 @@ import "server-only";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
-import { serverEnv } from "@/lib/env";
+import { supabaseEnv } from "@/lib/env";
 
 /**
  * Per-request Supabase client bound to the visitor's auth cookies.
  * Use it to read the signed-in admin/player session (magic link).
  */
 export async function createSupabaseServerClient() {
-  const env = serverEnv();
+  const env = supabaseEnv();
   const cookieStore = await cookies();
 
   return createServerClient(env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE_ANON_KEY, {
@@ -37,7 +37,7 @@ export async function createSupabaseServerClient() {
  * (those go through Drizzle transactions in src/lib/services).
  */
 export function createSupabaseAdminClient() {
-  const env = serverEnv();
+  const env = supabaseEnv();
   return createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
