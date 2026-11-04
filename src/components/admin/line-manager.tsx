@@ -1,9 +1,11 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { removeEntryAction, restoreEntryAction, type LineActionResult } from "@/app/admin/actions";
+import { removeEntryAction, restoreEntryAction, setAttendanceAction, type LineActionResult } from "@/app/admin/actions";
 import type { AdminEntry } from "@/lib/game-day/admin-view";
 import type { AdminGameDay } from "@/lib/game-day/admin-load";
+import { formatGameTime } from "@/lib/time";
+import { WalkInForm } from "./walk-in-form";
 import { WhoWon } from "./who-won";
 
 export function LineManager({ initial }: { initial: AdminGameDay }) {
@@ -25,9 +27,57 @@ export function LineManager({ initial }: { initial: AdminGameDay }) {
   const row = (entry: AdminEntry) => (
     <li key={entry.entryId} className="flex min-h-16 items-center gap-3 px-3 py-2">
       <span className="w-6 shrink-0 text-right text-sm font-semibold tabular-nums text-zinc-400">{entry.position ?? "–"}</span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate font-medium">{entry.name}</p>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <p className="truncate font-medium">
+          {entry.name}
+          {entry.isWalkIn ? <span className="ml-2 text-xs font-semibold uppercase text-zinc-500">Walk-in</span> : null}
+        </p>
         {entry.isGuest ? <p className="truncate text-sm text-zinc-500">+1 with {entry.broughtBy}</p> : null}
+        {entry.status !== "out" ? (
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            {entry.attendance === "present" ? (
+              <>
+                <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
+                  ✓ Here {entry.arrivedAt ? formatGameTime(entry.arrivedAt) : ""}
+                </span>
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => run(() => setAttendanceAction(gameDay.code, entry.entryId, "no_show"), `${entry.name} marked as a no-show.`)}
+                  className="h-9 px-1 font-medium text-zinc-500 underline-offset-2 hover:underline disabled:opacity-50"
+                >
+                  No-show
+                </button>
+              </>
+            ) : (
+              <>
+                {entry.attendance === "no_show" ? (
+                  <span className="rounded-full bg-red-100 px-2 py-0.5 font-semibold text-red-800 dark:bg-red-950 dark:text-red-200">No-show</span>
+                ) : (
+                  <span className="text-zinc-500">Not here yet</span>
+                )}
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => run(() => setAttendanceAction(gameDay.code, entry.entryId, "present"), `${entry.name} is here.`)}
+                  className="h-9 rounded-lg bg-orange-600 px-3 font-semibold text-white disabled:opacity-50"
+                >
+                  Mark here
+                </button>
+                {entry.attendance !== "no_show" ? (
+                  <button
+                    type="button"
+                    disabled={pending}
+                    onClick={() => run(() => setAttendanceAction(gameDay.code, entry.entryId, "no_show"), `${entry.name} marked as a no-show.`)}
+                    className="h-9 px-1 font-medium text-zinc-500 underline-offset-2 hover:underline disabled:opacity-50"
+                  >
+                    No-show
+                  </button>
+                ) : null}
+              </>
+            )}
+          </div>
+        ) : null}
       </div>
       {entry.status === "out" ? (
         entry.canRestore ? (
@@ -119,9 +169,21 @@ export function LineManager({ initial }: { initial: AdminGameDay }) {
           {message.text}
         </p>
       ) : null}
+      <p className="px-1 text-sm text-zinc-500">
+        Attendance: {line.inLine.concat(line.waiting).filter((e) => e.attendance === "present").length} here. Players tap
+        I&apos;m here from 2 hours before tip-off; first to arrive plays first. Mark people here if they can&apos;t tap.
+      </p>
       {list("In", line.inLine, "Nobody yet.", "Removing someone moves the next waiting player up. Their +1 goes too.")}
       {list("Waiting", line.waiting, "Nobody waiting.")}
       {list("Said no / removed", line.out, "Nobody.", "Put back returns them to the spot they had when they first said Yes.")}
+      <WalkInForm
+        code={gameDay.code}
+        candidates={gameDay.walkInCandidates}
+        onResult={(result, name) => {
+          if (result.gameDay) setGameDay(result.gameDay);
+          setMessage(result.ok ? { tone: "info", text: `${name} added as a walk-in and marked here.` } : { tone: "error", text: result.error });
+        }}
+      />
     </div>
   );
 }

@@ -39,6 +39,7 @@ describe("court queue order", () => {
   const entry = (id: string, extra: Partial<CourtEntry> = {}): CourtEntry => ({
     id,
     onLine: true,
+    present: true,
     courtState: "waiting",
     queueKey: null,
     queueTiebreak: 0,
@@ -62,6 +63,16 @@ describe("court queue order", () => {
 
   it("leaves out players on court and anyone who dropped", () => {
     expect(courtQueue([entry("p11", { courtState: "on_court" }), entry("p12", { onLine: false }), entry("p13")])).toEqual(["p13"]);
+  });
+
+  it("leaves out anyone not here (not checked in, or a no-show)", () => {
+    expect(courtQueue([entry("p11", { present: false }), entry("p12")])).toEqual(["p12"]);
+  });
+
+  it("is arrival order: queue_key is the arrival time", () => {
+    expect(
+      courtQueue([entry("rsvp1", { queueKey: at(30) }), entry("rsvp2", { queueKey: at(10) }), entry("walkIn", { queueKey: at(20) })]),
+    ).toEqual(["rsvp2", "walkIn", "rsvp1"]);
   });
 });
 

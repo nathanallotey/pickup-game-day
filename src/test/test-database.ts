@@ -41,8 +41,12 @@ export async function startTestDatabase(): Promise<TestDatabase> {
   };
 }
 
-/** A game day tomorrow at MDYMCA with `yes` players saying Yes one minute apart (heights 70–81 in). */
-export async function seedGameDay(db: PGlite, code: string, yes: number): Promise<void> {
+/**
+ * A game day at MDYMCA with `yes` players saying Yes one minute apart
+ * (heights 70–81 in). The first `here` of them (default: all) have checked in,
+ * in the order they said Yes.
+ */
+export async function seedGameDay(db: PGlite, code: string, yes: number, here = yes): Promise<void> {
   const date = `${code.slice(0, 4)}-${code.slice(4, 6)}-${code.slice(6, 8)}`;
   await db.query(
     `insert into game_days (code, location_id, local_date, starts_at, rsvp_closes_at)
@@ -58,9 +62,13 @@ export async function seedGameDay(db: PGlite, code: string, yes: number): Promis
          insert into players (first_name, last_name, phone_e164, height_in) values ($1, 'Test', $2, $3)
          on conflict (phone_e164) do update set first_name = excluded.first_name returning id
        )
-       insert into line_entries (game_day_id, player_id, response, line_key)
-       select gd.id, p.id, 'yes', now() - interval '1 day' + $4 * interval '1 minute' from game_days gd, p where gd.code = $5`,
-      [`P${n}`, phone, 70 + n, n, code],
+       insert into line_entries (game_day_id, player_id, response, line_key, attendance, arrived_at, queue_key)
+       select gd.id, p.id, 'yes', now() - interval '1 day' + $4 * interval '1 minute',
+              case when $6 then 'present'::attendance_status else 'unknown'::attendance_status end,
+              case when $6 then now() - interval '1 hour' + $4 * interval '1 minute' end,
+              case when $6 then now() - interval '1 hour' + $4 * interval '1 minute' end
+       from game_days gd, p where gd.code = $5`,
+      [`P${n}`, phone, 70 + n, n, code, n <= here],
     );
   }
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
-import { forgetThisDevice, removePlusOne, setResponse, type ActionResult } from "@/app/g/[code]/actions";
+import { forgetThisDevice, imHere, removePlusOne, setResponse, type ActionResult } from "@/app/g/[code]/actions";
 import type { GameDayState, Viewer } from "@/lib/game-day/public-state";
 import { formatGameDate, formatGameTime, formatShortDayTime } from "@/lib/time";
 import { CourtView } from "./court-view";
@@ -56,6 +56,8 @@ export function GameDayLive({ initialState }: { initialState: GameDayState }) {
   const onLine = viewer?.status === "in" || viewer?.status === "waiting";
   const canTapIn = active && !onLine && gameDay.rsvpOpen;
   const canTapOut = active && viewer?.status !== "out";
+  const checkInOpen = active && gameDay.court.checkIn.open;
+  const showImHere = checkInOpen && onLine;
 
   return (
     <>
@@ -100,6 +102,8 @@ export function GameDayLive({ initialState }: { initialState: GameDayState }) {
           pending={pending}
           onFindMe={() => setSignUp({ mode: "returning", intent: "yes" })}
           onBringGuest={() => setGuestOpen(true)}
+          checkInOpen={checkInOpen}
+          onGuestHere={() => startTransition(async () => void handle(await imHere(gameDay.code, "guest")))}
           onRemoveGuest={() => startTransition(async () => void handle(await removePlusOne(gameDay.code)))}
           onNotMe={() => startTransition(async () => void handle(await forgetThisDevice(gameDay.code)))}
         />
@@ -146,7 +150,29 @@ export function GameDayLive({ initialState }: { initialState: GameDayState }) {
               {message.text}
             </p>
           ) : null}
-          {active ? (
+          {showImHere ? (
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => startTransition(async () => void handle(await imHere(gameDay.code, "self")))}
+                disabled={pending || viewer?.checkedIn}
+                aria-pressed={viewer?.checkedIn}
+                className={`h-14 rounded-2xl text-lg font-semibold transition-colors disabled:cursor-not-allowed ${
+                  viewer?.checkedIn ? "bg-emerald-600 text-white" : "bg-orange-600 text-white active:bg-orange-700"
+                }`}
+              >
+                {viewer?.checkedIn ? "✓ You're here" : "I'm here"}
+              </button>
+              <button
+                type="button"
+                onClick={() => tap("no")}
+                disabled={pending || !canTapOut}
+                className="h-14 rounded-2xl border-2 border-zinc-300 text-lg font-semibold text-zinc-800 active:bg-zinc-100 disabled:cursor-not-allowed dark:border-zinc-700 dark:text-zinc-100 dark:active:bg-zinc-900"
+              >
+                I&apos;m Out
+              </button>
+            </div>
+          ) : active ? (
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
@@ -277,6 +303,8 @@ function CountCard({ state }: { state: GameDayState }) {
 type YourStatusProps = {
   viewer: Viewer | null;
   rsvpOpen: boolean;
+  checkInOpen: boolean;
+  onGuestHere: () => void;
   pending: boolean;
   onFindMe: () => void;
   onBringGuest: () => void;
@@ -284,7 +312,17 @@ type YourStatusProps = {
   onNotMe: () => void;
 };
 
-function YourStatus({ viewer, rsvpOpen, pending, onFindMe, onBringGuest, onRemoveGuest, onNotMe }: YourStatusProps) {
+function YourStatus({
+  viewer,
+  rsvpOpen,
+  checkInOpen,
+  onGuestHere,
+  pending,
+  onFindMe,
+  onBringGuest,
+  onRemoveGuest,
+  onNotMe,
+}: YourStatusProps) {
   const card = "flex flex-col gap-3 rounded-3xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900";
 
   if (!viewer) {
@@ -299,7 +337,9 @@ function YourStatus({ viewer, rsvpOpen, pending, onFindMe, onBringGuest, onRemov
   }
 
   const headline =
-    viewer.status === "in"
+    viewer.checkedIn && viewer.arrivalPosition !== null
+      ? `You're here · #${viewer.arrivalPosition} to arrive`
+      : viewer.status === "in"
       ? `You're in · #${viewer.position}`
       : viewer.status === "waiting"
         ? `You're waiting · #${viewer.waitingPosition} in line`
@@ -307,7 +347,11 @@ function YourStatus({ viewer, rsvpOpen, pending, onFindMe, onBringGuest, onRemov
           ? "You're out"
           : `Hi ${viewer.firstName}. Playing?`;
   const detail =
-    viewer.status === "waiting"
+    viewer.checkedIn
+      ? "Playing order is first to arrive, first to play."
+      : checkInOpen && (viewer.status === "in" || viewer.status === "waiting")
+        ? "At the gym? Tap I'm here. First to arrive plays first."
+        : viewer.status === "waiting"
       ? "You'll move up automatically if someone in the first 10 drops."
       : viewer.status === "out" && rsvpOpen
         ? "Changed your mind? Tap I'm In."
@@ -326,16 +370,29 @@ function YourStatus({ viewer, rsvpOpen, pending, onFindMe, onBringGuest, onRemov
           <div className="flex items-center justify-between gap-3 rounded-2xl bg-zinc-100 px-3 py-2 dark:bg-zinc-800">
             <p>
               Your +1: <span className="font-semibold">{viewer.guest.name}</span>{" "}
-              <span className="text-zinc-500">({viewer.guest.status === "in" ? "in" : "waiting"})</span>
+              <span className="text-zinc-500">
+                ({viewer.guest.checkedIn ? "here" : viewer.guest.status === "in" ? "in" : "waiting"})
+              </span>
             </p>
-            <button
-              type="button"
-              onClick={onRemoveGuest}
-              disabled={pending}
-              className="h-11 shrink-0 px-2 font-medium text-red-600 disabled:opacity-50"
-            >
-              Remove
-            </button>
+            {checkInOpen && !viewer.guest.checkedIn ? (
+              <button
+                type="button"
+                onClick={onGuestHere}
+                disabled={pending}
+                className="h-11 shrink-0 rounded-xl bg-orange-600 px-3 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                {viewer.guest.firstName} is here
+              </button>
+            ) : !checkInOpen ? (
+              <button
+                type="button"
+                onClick={onRemoveGuest}
+                disabled={pending}
+                className="h-11 shrink-0 px-2 font-medium text-red-600 disabled:opacity-50"
+              >
+                Remove
+              </button>
+            ) : null}
           </div>
         ) : rsvpOpen ? (
           <button

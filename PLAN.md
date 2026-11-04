@@ -221,7 +221,7 @@ Mobile-first; everything a player needs is on **one page**: the game day link.
 2. **Rules engine**: `lib/line/*` with full tests (no UI yet).
 3. **Player flow** ✅: `/g/[code]`, sign-up, device cookie, returning lookup, I'm In / I'm Out, +1, live count via Realtime (+ focus/poll fallback). Emails from line events still to do in phase 6.
 4. **Login + create** ✅: magic link (admins, and players when the setting is on), create (single + recurring) with -02 codes, copy share link, remove / put back players, settings toggle. Co-admin management UI still to do.
-5. **Game day**: ✅ game 1 teams (height snake / random) on the player page, admin Who Won?, winner-stays rotation, Up Next, games-today history. Still to do: "I'm here" check-in (arrival order instead of RSVP order for the court line), attendance checklist, walk-ins, 4v4 choice. (Undo of the most recent result ✅.)
+5. **Game day**: ✅ game 1 teams (height snake / random) on the player page, admin Who Won?, winner-stays rotation, Up Next, games-today history. ✅ "I'm here" check-in (arrival order sets the court line), attendance checklist, walk-ins. Still to do: 4v4 choice when 8–9 are here, finishing / canceling a game day. (Undo of the most recent result ✅.)
 6. **Email**: Resend domain verification, Supabase Auth SMTP through Resend, three templates, `email_log`.
 7. **Polish**: OG images, empty/error states, accessibility pass on a real phone, seed data, deploy.
 8. (Later) SMS.

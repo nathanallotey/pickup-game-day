@@ -6,6 +6,7 @@ import type { GameDayState } from "@/lib/game-day/public-state";
 import { forgetDevice, getDevicePlayerId, rememberDevice } from "@/lib/identity";
 import { findReturningPlayer, getPlayerSummary, signUpPlayer } from "@/lib/services/players";
 import { bringGuest, dropGuest, respond, type RsvpServiceError } from "@/lib/services/rsvp";
+import { checkIn, type ArrivalError } from "@/lib/services/arrival";
 import { guestSchema, returningSchema, signUpSchema } from "@/lib/validation/player";
 
 export type ActionResult =
@@ -153,4 +154,25 @@ export async function forgetThisDevice(rawCode: string): Promise<ActionResult> {
   const code = codeSchema.parse(rawCode);
   await forgetDevice();
   return { ok: true, state: await stateFor(code, null) };
+}
+
+const arrivalMessages: Record<ArrivalError, string> = {
+  game_day_not_found: "We couldn't find that game day.",
+  game_day_closed: "This game day is over or was canceled.",
+  check_in_closed: "Check-in opens 2 hours before tip-off.",
+  not_on_line: "Tap I'm In first. If RSVPs are closed, ask an admin to add you.",
+  no_guest: "You don't have a +1 on the line.",
+  unknown_entry: "Something changed. Refresh and try again.",
+  already_on_line: "You're already on the line.",
+};
+
+/** "I'm here" at the gym, for the player or their +1. Arrival order sets the playing order. */
+export async function imHere(rawCode: string, rawWho: "self" | "guest"): Promise<ActionResult> {
+  const code = codeSchema.parse(rawCode);
+  const who = z.enum(["self", "guest"]).parse(rawWho);
+  const playerId = await currentPlayerId();
+  if (!playerId) return notSignedIn;
+  const result = await checkIn({ code, playerId, who, now: new Date() });
+  if (!result.ok) return { ok: false, error: arrivalMessages[result.error], state: await stateFor(code, playerId) };
+  return { ok: true, state: await stateFor(code, playerId) };
 }

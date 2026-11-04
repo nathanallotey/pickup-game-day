@@ -41,9 +41,9 @@ const record = (code: string, gameNumber: number, winner: "A" | "B", seed = 1) =
   services.recordWinner({ code, gameNumber, winner, now: new Date(), rng: seededRng(seed) });
 
 describe("Who won? and Undo, against the real schema", () => {
-  it("refuses a result before 10 are in", async () => {
-    await seedGameDay(database.db, "20261201-MDYMCA", 9);
-    expect(await record("20261201-MDYMCA", 1, "A")).toEqual({ ok: false, error: "not_confirmed" });
+  it("refuses a result before 10 are here", async () => {
+    await seedGameDay(database.db, "20261201-MDYMCA", 12, 9); // 12 said Yes, only 9 checked in
+    expect(await record("20261201-MDYMCA", 1, "A")).toEqual({ ok: false, error: "not_enough_here" });
   });
 
   it("undoing game 1 goes back to the same tentative teams", async () => {

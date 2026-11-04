@@ -44,6 +44,9 @@ export async function loadGameDayState(code: string, viewerPlayerId: string | nu
       courtState: lineEntries.courtState,
       queueKey: lineEntries.queueKey,
       queueTiebreak: lineEntries.queueTiebreak,
+      attendance: lineEntries.attendance,
+      arrivedAt: lineEntries.arrivedAt,
+      source: lineEntries.source,
     })
     .from(lineEntries)
     .leftJoin(players, eq(players.id, lineEntries.playerId))

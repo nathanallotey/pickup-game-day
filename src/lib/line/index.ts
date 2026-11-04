@@ -8,3 +8,4 @@ export * from "./teams";
 export type * from "./types";
 export * from "./admin";
 export * from "./court";
+export * from "./arrival";

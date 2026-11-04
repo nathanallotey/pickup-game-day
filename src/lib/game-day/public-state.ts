@@ -3,6 +3,7 @@
  * Built from an explicit, narrow row type, so phone numbers, emails, age and
  * birth dates can't leak even by accident. Shared by the server and client.
  */
+import { arrivalOrder, canCheckIn, checkInWindow, gameOneFromArrivals } from "@/lib/line/arrival";
 import { FULL_TEAM_SIZE, ROSTER_SIZE } from "@/lib/line/constants";
 import { courtQueue, tentativeTeams } from "@/lib/line/court";
 import { canSayYes } from "@/lib/line/cutoff";
@@ -22,10 +23,13 @@ export type RosterRow = {
   entryLastName: string | null;
   heightIn: number | null;
   weightLb: number | null;
-  /** Court state (game day). Not personal data. */
+  /** Court state and attendance (game day). Not personal data. */
   courtState: "waiting" | "on_court";
   queueKey: Date | null;
   queueTiebreak: number;
+  attendance: "unknown" | "present" | "no_show";
+  arrivedAt: Date | null;
+  source: "rsvp" | "walk_in";
 };
 
 /** A game of the day and who played on each side. */
@@ -41,9 +45,19 @@ export type PublicGame = {
   winner: "A" | "B" | null;
 };
 
+export type PublicArrival = PublicTeamPlayer & { arrivedAt: string };
+
 export type PublicCourt = {
   /** "before": nobody has played yet. "playing": an admin has recorded at least one result. */
   phase: "before" | "playing";
+  /**
+   * Where game 1's teams come from: "rsvp" (tentative, before anyone's here) or
+   * "arrivals" (the first 10 to check in, as SPEC.md says).
+   */
+  source: "rsvp" | "arrivals";
+  checkIn: { open: boolean; opensAt: string; closesAt: string };
+  /** Everyone here, first to arrive first. */
+  here: PublicArrival[];
   /** The game on court now (or the tentative game 1). Null until 10 are in. */
   current: (PublicGame & { tentative: boolean; mode: "height" | "random" | null }) | null;
   /** The next team waiting to play the winners. */
@@ -90,6 +104,10 @@ export type Viewer = {
   playerId: string;
   /** The viewer's own line entry, if they've responded. */
   entryId: string | null;
+  /** Checked in ("I'm here") / marked present. */
+  checkedIn: boolean;
+  /** 1-based place in arrival order. */
+  arrivalPosition: number | null;
   name: string;
   firstName: string;
   status: ViewerStatus;
@@ -97,7 +115,14 @@ export type Viewer = {
   position: number | null;
   /** 1-based spot on the waiting list. */
   waitingPosition: number | null;
-  guest: { entryId: string; name: string; firstName: string; lastName: string; status: "in" | "waiting" } | null;
+  guest: {
+    entryId: string;
+    name: string;
+    firstName: string;
+    lastName: string;
+    status: "in" | "waiting";
+    checkedIn: boolean;
+  } | null;
 };
 
 export type GameDayState = {
@@ -188,29 +213,41 @@ export function buildGameDayState({
     isConfirmed: split.isConfirmed,
     inLine: split.inLine.map(toPublic),
     waiting: split.waiting.map(toPublic),
-    court: buildCourt({ gameDayId: gameDay.id, rows, byId, split, games, gamePlayers }),
+    court: buildCourt({ gameDayId: gameDay.id, startsAt: gameDay.startsAt, now, rows, byId, split, games, gamePlayers, rosterSize }),
     version: gameDay.version,
   };
 
-  return { gameDay: publicGameDay, viewer: viewer ? buildViewer(viewer, rows, split) : null };
+  return {
+    gameDay: publicGameDay,
+    viewer: viewer ? buildViewer(viewer, rows, split, publicGameDay.court.here) : null,
+  };
 }
 
 function buildCourt({
   gameDayId,
+  startsAt,
+  now,
   rows,
   byId,
   split,
   games,
   gamePlayers,
+  rosterSize,
 }: {
   gameDayId: string;
+  startsAt: Date;
+  now: Date;
   rows: readonly RosterRow[];
   byId: ReadonlyMap<string, RosterRow>;
   split: LineSplit;
   games: readonly GameRow[];
   gamePlayers: readonly GamePlayerRow[];
+  rosterSize: number;
 }): PublicCourt {
   const onLine = new Set(split.ranked.map((entry) => entry.id));
+  const isHere = (row: RosterRow) => onLine.has(row.entryId) && row.attendance === "present";
+  const hereIds = new Set(rows.filter(isHere).map((row) => row.entryId));
+
   const player = (entryId: string): PublicTeamPlayer | null => {
     const row = byId.get(entryId);
     if (!row) return null;
@@ -218,17 +255,29 @@ function buildCourt({
     return { entryId, name: shortName(firstName, lastName), heightIn: row.heightIn, isGuest: row.hostEntryId !== null };
   };
   const players = (ids: readonly string[]) => ids.map(player).filter((p): p is PublicTeamPlayer => p !== null);
-  const side = (game: GameRow, team: "A" | "B", onlyOnLine: boolean) =>
+  // Current game: only people still here. History: everyone who played.
+  const side = (game: GameRow, team: "A" | "B", onlyHere: boolean) =>
     players(
       gamePlayers
-        .filter((gp) => gp.gameId === game.id && gp.team === team && (!onlyOnLine || onLine.has(gp.entryId)))
+        .filter((gp) => gp.gameId === game.id && gp.team === team && (!onlyHere || hereIds.has(gp.entryId)))
         .map((gp) => gp.entryId),
     );
+
+  const arrivals = arrivalOrder(
+    rows.map((row) => ({ id: row.entryId, onLine: onLine.has(row.entryId), present: isHere(row), arrivedAt: row.arrivedAt })),
+  );
+  const here: PublicArrival[] = players(arrivals).map((p) => ({
+    ...p,
+    arrivedAt: (byId.get(p.entryId)?.arrivedAt as Date).toISOString(),
+  }));
+  const window = checkInWindow(startsAt);
+  const checkIn = { open: canCheckIn(now, startsAt), opensAt: window.opensAt.toISOString(), closesAt: window.closesAt.toISOString() };
 
   const history = games
     .filter((game) => game.status === "done")
     .sort((a, b) => b.number - a.number)
     .map((game) => ({ number: game.number, teamA: side(game, "A", false), teamB: side(game, "B", false), winner: game.winner }));
+  const common = { checkIn, here, history };
 
   const playing = games.find((game) => game.status === "playing");
   if (playing) {
@@ -237,6 +286,7 @@ function buildCourt({
         rows.map((row) => ({
           id: row.entryId,
           onLine: onLine.has(row.entryId),
+          present: isHere(row),
           courtState: row.courtState,
           queueKey: row.queueKey,
           queueTiebreak: row.queueTiebreak,
@@ -245,7 +295,9 @@ function buildCourt({
       ),
     );
     return {
+      ...common,
       phase: "playing",
+      source: "arrivals",
       current: {
         number: playing.number,
         teamA: side(playing, "A", true),
@@ -256,27 +308,46 @@ function buildCourt({
       },
       upNext: queue.slice(0, playing.teamSize),
       restOfLine: queue.slice(playing.teamSize),
-      history,
       teamSize: playing.teamSize,
     };
   }
 
   const teamSize = FULL_TEAM_SIZE;
+  const heights = (ids: readonly string[]) => ids.map((id) => ({ id, heightIn: byId.get(id)?.heightIn ?? null }));
+
+  // Game day: once people start checking in (or the window opens), game 1 is the first 10 here.
+  if (checkIn.open || arrivals.length > 0) {
+    const gameOne = gameOneFromArrivals(arrivals, rosterSize);
+    if (!gameOne) {
+      return { ...common, phase: "before", source: "arrivals", current: null, upNext: [], restOfLine: [], teamSize };
+    }
+    // Same seeded draw the admin's first Who Won? tap saves as game 1.
+    const teams = tentativeTeams(gameDayId, heights(gameOne.players));
+    const waiting = players(gameOne.waiting);
+    return {
+      ...common,
+      phase: "before",
+      source: "arrivals",
+      current: { number: 1, teamA: players(teams.teamA), teamB: players(teams.teamB), winner: null, tentative: true, mode: teams.mode },
+      upNext: waiting.slice(0, teamSize),
+      restOfLine: waiting.slice(teamSize),
+      teamSize,
+    };
+  }
+
+  // Before game day: a preview from the RSVP line once 10 are in.
   const waiting = players(split.waiting.map((entry) => entry.id));
   if (!split.isConfirmed) {
-    return { phase: "before", current: null, upNext: waiting.slice(0, teamSize), restOfLine: waiting.slice(teamSize), history, teamSize };
+    return { ...common, phase: "before", source: "rsvp", current: null, upNext: waiting.slice(0, teamSize), restOfLine: waiting.slice(teamSize), teamSize };
   }
-  // Same seeded draw the admin's first Who Won? tap saves as game 1.
-  const teams = tentativeTeams(
-    gameDayId,
-    split.inLine.map((entry) => ({ id: entry.id, heightIn: byId.get(entry.id)?.heightIn ?? null })),
-  );
+  const teams = tentativeTeams(gameDayId, heights(split.inLine.map((entry) => entry.id)));
   return {
+    ...common,
     phase: "before",
+    source: "rsvp",
     current: { number: 1, teamA: players(teams.teamA), teamB: players(teams.teamB), winner: null, tentative: true, mode: teams.mode },
     upNext: waiting.slice(0, teamSize),
     restOfLine: waiting.slice(teamSize),
-    history,
     teamSize,
   };
 }
@@ -285,9 +356,14 @@ function buildViewer(
   viewer: { id: string; firstName: string; lastName: string },
   rows: readonly RosterRow[],
   split: ReturnType<typeof splitLine>,
+  here: readonly PublicArrival[],
 ): Viewer {
   const spot = (entryId: string) => {
     const index = split.ranked.findIndex((entry) => entry.id === entryId);
+    return index === -1 ? null : index + 1;
+  };
+  const arrivalSpot = (entryId: string) => {
+    const index = here.findIndex((arrival) => arrival.entryId === entryId);
     return index === -1 ? null : index + 1;
   };
 
@@ -296,6 +372,7 @@ function buildViewer(
   let status: ViewerStatus = "none";
   if (position !== null) status = position <= split.inLine.length ? "in" : "waiting";
   else if (own?.response === "no") status = "out";
+  const arrivalPosition = own ? arrivalSpot(own.entryId) : null;
 
   const guestRow = own ? rows.find((row) => row.hostEntryId === own.entryId) : undefined;
   const guestPosition = guestRow ? spot(guestRow.entryId) : null;
@@ -307,12 +384,15 @@ function buildViewer(
           firstName: rowName(guestRow).firstName,
           lastName: rowName(guestRow).lastName,
           status: guestPosition <= split.inLine.length ? ("in" as const) : ("waiting" as const),
+          checkedIn: arrivalSpot(guestRow.entryId) !== null,
         }
       : null;
 
   return {
     playerId: viewer.id,
     entryId: own?.entryId ?? null,
+    checkedIn: arrivalPosition !== null,
+    arrivalPosition,
     name: shortName(viewer.firstName, viewer.lastName),
     firstName: viewer.firstName,
     status,

@@ -18,6 +18,9 @@ const row = (n: number, extra: Partial<RosterRow> = {}): RosterRow => ({
   courtState: "waiting",
   queueKey: null,
   queueTiebreak: 0,
+    attendance: "unknown",
+    arrivedAt: null,
+    source: "rsvp",
   ...extra,
 });
 const guestOf = (n: number, host: number, extra: Partial<RosterRow> = {}): RosterRow =>

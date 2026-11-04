@@ -1,4 +1,5 @@
 import type { PublicCourt, PublicGame, PublicTeamPlayer } from "@/lib/game-day/public-state";
+import { formatGameTime } from "@/lib/time";
 import { formatHeight } from "./format";
 
 const card = "rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900";
@@ -87,9 +88,41 @@ export function GameHistory({ history, highlight }: { history: readonly PublicGa
 
 /** Teams (tentative or on court), Up Next, the rest of the line, and today's results. */
 export function CourtView({ court, highlight }: { court: PublicCourt; highlight: ReadonlySet<string> }) {
-  const { current, phase, upNext, restOfLine, history, teamSize } = court;
+  const { current, phase, upNext, restOfLine, history, teamSize, source, here, checkIn } = court;
+  const gameOneSize = teamSize * 2;
   return (
     <>
+      {phase === "before" && source === "arrivals" && !current ? (
+        <section className="flex flex-col gap-2" aria-labelledby="here-heading">
+          <div className="px-1">
+            <h2 id="here-heading" className="text-lg font-bold">
+              Here · {here.length} of {gameOneSize}
+            </h2>
+            <p className="text-sm text-zinc-500">
+              {checkIn.open
+                ? `Game 1 is the first ${gameOneSize} to check in. Tap I'm here when you get to the gym.`
+                : `Game 1 is the first ${gameOneSize} to check in.`}
+            </p>
+          </div>
+          {here.length > 0 ? (
+            <ol className={`${card} divide-y divide-zinc-200 overflow-hidden dark:divide-zinc-800`}>
+              {here.map((player, index) => (
+                <li
+                  key={player.entryId}
+                  className={`flex min-h-12 items-center gap-3 px-3 py-2 ${highlight.has(player.entryId) ? "bg-orange-50 dark:bg-orange-950/40" : ""}`}
+                >
+                  <span className="w-6 shrink-0 text-right text-sm font-semibold tabular-nums text-zinc-400">{index + 1}</span>
+                  <span className="min-w-0 flex-1 truncate font-medium">{player.name}</span>
+                  <span className="shrink-0 text-sm tabular-nums text-zinc-500">{formatGameTime(player.arrivedAt)}</span>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="px-1 text-zinc-500">Nobody&apos;s checked in yet.</p>
+          )}
+        </section>
+      ) : null}
+
       {current ? (
         <section className="flex flex-col gap-2" aria-labelledby="teams-heading">
           <div className="px-1">
@@ -98,7 +131,7 @@ export function CourtView({ court, highlight }: { court: PublicCourt; highlight:
             </h2>
             <p className="text-sm text-zinc-500">
               {current.tentative
-                ? `${current.mode === "height" ? "Balanced by height." : "Picked at random."} Final sorting happens on the court.`
+                ? `${source === "arrivals" ? `The first ${gameOneSize} to check in. ` : `Preview from RSVPs: game 1 is the first ${gameOneSize} to check in. `}${current.mode === "height" ? "Balanced by height." : "Picked at random."} Final sorting happens on the court.`
                 : "Winners stay on."}
             </p>
           </div>
@@ -106,8 +139,8 @@ export function CourtView({ court, highlight }: { court: PublicCourt; highlight:
         </section>
       ) : null}
 
-      {/* Before tip-off the waiting list below already shows who's next. */}
-      {phase === "playing" ? (
+      {/* Before anyone's here, the RSVP waiting list below already shows who's next. */}
+      {phase === "playing" || (source === "arrivals" && current) ? (
         <section className="flex flex-col gap-2" aria-labelledby="up-next-heading">
           <h2 id="up-next-heading" className="px-1 text-lg font-bold">
             Up next

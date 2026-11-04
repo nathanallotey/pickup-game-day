@@ -20,6 +20,9 @@ function player(n: number, extra: Partial<RosterRow> = {}): RosterRow {
     courtState: "waiting",
     queueKey: null,
     queueTiebreak: 0,
+    attendance: "unknown",
+    arrivedAt: null,
+    source: "rsvp",
     ...extra,
   };
 }
@@ -94,6 +97,7 @@ describe("public game day state", () => {
       firstName: "Jordan",
       lastName: "Bell",
       status: "waiting",
+      checkedIn: false,
     });
   });
 
@@ -139,6 +143,8 @@ describe("court view", () => {
       const onCourt = [1, 2, 3, 4, 5, 11, 12, 6, 7, 8].includes(n);
       return {
         ...row,
+        attendance: "present" as const,
+        arrivedAt: at(100 + n),
         courtState: onCourt ? ("on_court" as const) : ("waiting" as const),
         queueKey: n === 9 || n === 10 ? at(200) : null,
         queueTiebreak: n === 10 ? 0 : 1,
@@ -163,7 +169,12 @@ describe("court view", () => {
   });
 
   it("someone who dropped mid-session disappears from the court but stays in history", () => {
-    const rows = twelve().map((row) => (row.entryId === "e1" ? { ...row, response: "no" as const } : row));
+    const rows = twelve().map((row) => ({
+      ...row,
+      attendance: "present" as const,
+      arrivedAt: at(100),
+      ...(row.entryId === "e1" ? { response: "no" as const } : {}),
+    }));
     const games = [
       { id: "g1", number: 1, status: "done" as const, winner: "B" as const, teamSize: 5 },
       { id: "g2", number: 2, status: "playing" as const, winner: null, teamSize: 5 },

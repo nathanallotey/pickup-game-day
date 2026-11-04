@@ -17,3 +17,8 @@ export const HEIGHT_BALANCE_DENOMINATOR = 10;
 /** RSVPs close at this Houston wall-clock time on the day before the game. */
 export const RSVP_CUTOFF_HOUR = 23;
 export const RSVP_CUTOFF_MINUTE = 59;
+
+/** "I'm here" opens this long before tip-off (default; pending owner confirmation). */
+export const CHECK_IN_OPENS_MINUTES_BEFORE = 120;
+/** …and stays open this long after tip-off. */
+export const CHECK_IN_CLOSES_HOURS_AFTER = 12;

@@ -3,12 +3,13 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Tx } from "@/lib/db/client";
 import { gameDays, gamePlayers, games, lineEntries, players, type UndoSnapshot } from "@/lib/db/schema";
 import { FULL_TEAM_SIZE } from "@/lib/line/constants";
+import { arrivalOrder, gameOneFromArrivals } from "@/lib/line/arrival";
 import { courtQueue, planNextGame, tentativeTeams } from "@/lib/line/court";
 import { splitLine } from "@/lib/line/order";
 import type { Result, Rng } from "@/lib/line/types";
 import { loadLine, rosterSize, withLockedGameDay } from "./game-day";
 
-export type RecordWinnerError = "game_day_not_found" | "not_confirmed" | "stale" | "game_day_closed";
+export type RecordWinnerError = "game_day_not_found" | "not_enough_here" | "stale" | "game_day_closed";
 
 export type RecordWinnerResult = { finishedGame: number; nextGame: number };
 
@@ -34,8 +35,11 @@ export async function recordWinner(input: {
     if (gameDay.status === "canceled" || gameDay.status === "finished") return { ok: false, error: "game_day_closed" };
 
     const line = await loadLine(tx, gameDay.id);
-    const split = splitLine(line.entries, await rosterSize(tx));
+    const roster10 = await rosterSize(tx);
+    const split = splitLine(line.entries, roster10);
     const onLine = new Set(split.ranked.map((entry) => entry.id));
+    // Only people who are here play: on the line, checked in / marked present.
+    const here = new Set(line.rows.filter((row) => onLine.has(row.id) && row.attendance === "present").map((row) => row.id));
     const dayGames = await tx.select().from(games).where(eq(games.gameDayId, gameDay.id)).orderBy(asc(games.number));
     const current = dayGames.find((game) => game.status === "playing");
 
@@ -46,15 +50,19 @@ export async function recordWinner(input: {
     let teamSize = FULL_TEAM_SIZE;
 
     if (!current) {
-      // First result of the day: save game 1 as the tentative teams everyone saw.
+      // First result of the day: save game 1 as the teams everyone saw: the first 10 to arrive.
       if (dayGames.length > 0) return { ok: false, error: "stale" };
-      if (!split.isConfirmed) return { ok: false, error: "not_confirmed" };
       if (input.gameNumber !== 1) return { ok: false, error: "stale" };
+      const gameOne = gameOneFromArrivals(
+        arrivalOrder(line.rows.map((row) => ({ id: row.id, onLine: onLine.has(row.id), present: here.has(row.id), arrivedAt: row.arrivedAt }))),
+        roster10,
+      );
+      if (!gameOne) return { ok: false, error: "not_enough_here" };
 
-      const heights = await heightsFor(tx, split.inLine.map((entry) => entry.id));
+      const heights = await heightsFor(tx, gameOne.players);
       const teams = tentativeTeams(
         gameDay.id,
-        split.inLine.map((entry) => ({ id: entry.id, heightIn: heights.get(entry.id) ?? null })),
+        gameOne.players.map((id) => ({ id, heightIn: heights.get(id) ?? null })),
       );
       const [game1] = await tx
         .insert(games)
@@ -79,15 +87,15 @@ export async function recordWinner(input: {
 
       winners = input.winner === "A" ? teams.teamA : teams.teamB;
       losers = input.winner === "A" ? teams.teamB : teams.teamA;
-      queue = split.waiting.map((entry) => entry.id); // RSVP order until check-in exists
+      queue = gameOne.waiting; // everyone else here, in arrival order
       finishedNumber = 1;
     } else {
       if (current.number !== input.gameNumber) return { ok: false, error: "stale" };
       teamSize = current.teamSize;
       const roster = await tx.select().from(gamePlayers).where(eq(gamePlayers.gameId, current.id));
-      // Anyone who dropped out mid-session no longer counts on either side.
-      winners = roster.filter((p) => p.team === input.winner && onLine.has(p.lineEntryId)).map((p) => p.lineEntryId);
-      losers = roster.filter((p) => p.team !== input.winner && onLine.has(p.lineEntryId)).map((p) => p.lineEntryId);
+      // Anyone who dropped out or was marked a no-show mid-session no longer counts on either side.
+      winners = roster.filter((p) => p.team === input.winner && here.has(p.lineEntryId)).map((p) => p.lineEntryId);
+      losers = roster.filter((p) => p.team !== input.winner && here.has(p.lineEntryId)).map((p) => p.lineEntryId);
       await tx
         .update(games)
         .set({ status: "done", winner: input.winner, finishedAt: input.now })
@@ -96,6 +104,7 @@ export async function recordWinner(input: {
         line.rows.map((row) => ({
           id: row.id,
           onLine: onLine.has(row.id),
+          present: here.has(row.id),
           courtState: row.courtState,
           queueKey: row.queueKey,
           queueTiebreak: row.queueTiebreak,

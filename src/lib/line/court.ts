@@ -2,8 +2,9 @@
  * Court rules for game day, built on the Phase 3 functions (makeFirstTeams,
  * rotate). Pure: no DB, no clock, no Math.random.
  *
- * Until "I'm here" check-in exists, the court line is seeded from the RSVP
- * line (see `courtQueue`). Check-in will replace that seeding with arrival order.
+ * Only people who are here (checked in or marked present) are on the court
+ * line, in arrival order: `queue_key` is set to the arrival time at check-in
+ * and moved to the back when a loser is sent back.
  */
 import { seededRng } from "./random";
 import { rotate, type Rotation } from "./rotation";
@@ -34,23 +35,24 @@ export type CourtEntry = {
   id: string;
   /** On the RSVP line (said Yes, and for a guest, their host too). */
   onLine: boolean;
+  /** Checked in / marked present (and not a no-show). */
+  present: boolean;
   courtState: "waiting" | "on_court";
-  /** Set when sent to the back of the line after a loss. */
+  /** Arrival time, then reset when sent to the back of the line after a loss. */
   queueKey: Date | null;
   queueTiebreak: number;
-  /** When they said Yes: the seed order until they first leave the court. */
+  /** When they said Yes: only a fallback if a queue_key is somehow missing. */
   lineKey: Date | null;
 };
 
 /**
- * Who's waiting to play, in order. Sorted by `queueKey`, falling back to
- * `lineKey` (RSVP order) for anyone who hasn't played yet, then the random
- * tiebreak for losers sent back together.
+ * Who's here and waiting to play, in order: by `queueKey` (arrival time, or
+ * when they were sent back), then the random tiebreak for losers sent back together.
  */
 export function courtQueue(entries: readonly CourtEntry[]): string[] {
   const key = (entry: CourtEntry) => (entry.queueKey ?? entry.lineKey ?? new Date(8.64e15)).getTime();
   return entries
-    .filter((entry) => entry.onLine && entry.courtState === "waiting")
+    .filter((entry) => entry.onLine && entry.present && entry.courtState === "waiting")
     .sort((a, b) => key(a) - key(b) || a.queueTiebreak - b.queueTiebreak || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .map((entry) => entry.id);
 }

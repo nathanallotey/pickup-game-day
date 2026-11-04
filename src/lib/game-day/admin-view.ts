@@ -17,6 +17,9 @@ export type AdminEntry = {
   position: number | null;
   /** For an out guest: can they be restored (is their host on the line)? */
   canRestore: boolean;
+  attendance: "unknown" | "present" | "no_show";
+  arrivedAt: string | null;
+  isWalkIn: boolean;
 };
 
 export type AdminLine = {
@@ -52,6 +55,9 @@ export function buildAdminLine(rows: readonly RosterRow[], rosterSize = ROSTER_S
       status,
       position,
       canRestore: status === "out" && (row.hostEntryId === null || onLine.has(row.hostEntryId)),
+      attendance: row.attendance,
+      arrivedAt: row.attendance === "present" && row.arrivedAt ? row.arrivedAt.toISOString() : null,
+      isWalkIn: row.source === "walk_in",
     };
   };
 

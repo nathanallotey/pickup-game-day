@@ -26,6 +26,9 @@ const rosterColumns = {
   courtState: lineEntries.courtState,
   queueKey: lineEntries.queueKey,
   queueTiebreak: lineEntries.queueTiebreak,
+      attendance: lineEntries.attendance,
+      arrivedAt: lineEntries.arrivedAt,
+      source: lineEntries.source,
 };
 
 export type AdminGameDaySummary = {
@@ -84,6 +87,8 @@ export type AdminGameDay = {
   line: AdminLine;
   /** Teams, Up Next and today's results: the same view players see. */
   court: PublicCourt;
+  /** Registered players not on the line, for adding a walk-in. Names only. */
+  walkInCandidates: { playerId: string; name: string }[];
 };
 
 export async function loadAdminGameDay(code: string): Promise<AdminGameDay | null> {
@@ -112,6 +117,17 @@ export async function loadAdminGameDay(code: string): Promise<AdminGameDay | nul
   const publicState = await loadGameDayState(day.code, null);
   if (!publicState) return null;
 
+  const onLineNow = new Set(
+    rows.filter((row) => row.response === "yes" && row.playerId).map((row) => row.playerId as string),
+  );
+  const everyone = await db()
+    .select({ playerId: players.id, firstName: players.firstName, lastName: players.lastName })
+    .from(players)
+    .orderBy(asc(players.firstName), asc(players.lastName));
+  const walkInCandidates = everyone
+    .filter((player) => !onLineNow.has(player.playerId))
+    .map((player) => ({ playerId: player.playerId, name: `${player.firstName} ${player.lastName}` }));
+
   return {
     code: day.code,
     startsAt: day.startsAt.toISOString(),
@@ -119,5 +135,6 @@ export async function loadAdminGameDay(code: string): Promise<AdminGameDay | nul
     location: { name: day.locationName, address: day.locationAddress },
     line: buildAdminLine(rows, rosterSize),
     court: publicState.gameDay.court,
+    walkInCandidates,
   };
 }

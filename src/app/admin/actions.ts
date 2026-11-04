@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getAdminSession } from "@/lib/auth";
 import { loadAdminGameDay, type AdminGameDay } from "@/lib/game-day/admin-load";
 import { removeFromLine, restoreToLine, type AdminLineServiceError } from "@/lib/services/admin-line";
+import { addWalkIn, setAttendance, type ArrivalError } from "@/lib/services/arrival";
 import { recordWinner, undoLastResult, type RecordWinnerError, type UndoError } from "@/lib/services/court";
 import { setPlayersCanCreateGames } from "@/lib/services/settings";
 
@@ -44,7 +45,7 @@ export async function restoreEntryAction(code: string, entryId: string): Promise
 
 const winnerErrors: Record<RecordWinnerError, string> = {
   game_day_not_found: "We couldn't find that game day.",
-  not_confirmed: "Teams start once 10 are in.",
+  not_enough_here: "Game 1 starts once 10 have checked in.",
   stale: "That game was already recorded. Here's the latest.",
   game_day_closed: "This game day is over or was canceled.",
 };
@@ -82,6 +83,55 @@ export async function undoResultAction(code: string, finishedGame: number): Prom
   const gameDay = (await loadAdminGameDay(input.code)) ?? undefined;
   if (!result.ok) return { ok: false, error: undoErrors[result.error], gameDay };
   if (!gameDay) return { ok: false, error: undoErrors.game_day_not_found };
+  return { ok: true, gameDay };
+}
+
+const arrivalErrors: Record<ArrivalError, string> = {
+  game_day_not_found: "We couldn't find that game day.",
+  game_day_closed: "This game day is over or was canceled.",
+  check_in_closed: "Check-in is closed.",
+  not_on_line: "They're not on the line. Add them as a walk-in instead.",
+  no_guest: "They don't have a +1.",
+  unknown_entry: "That player isn't on this game day anymore.",
+  already_on_line: "They're already on the line. Mark them here instead.",
+};
+
+/** Attendance checklist: mark someone here (joins the court line now) or a no-show. */
+export async function setAttendanceAction(
+  code: string,
+  entryId: string,
+  attendance: "present" | "no_show",
+): Promise<LineActionResult> {
+  if (!(await getAdminSession())) return notAdmin;
+  const input = idsSchema.extend({ attendance: z.enum(["present", "no_show"]) }).parse({ code, entryId, attendance });
+  const result = await setAttendance({ ...input, now: new Date() });
+  const gameDay = (await loadAdminGameDay(input.code)) ?? undefined;
+  if (!result.ok) return { ok: false, error: arrivalErrors[result.error], gameDay };
+  if (!gameDay) return { ok: false, error: arrivalErrors.game_day_not_found };
+  return { ok: true, gameDay };
+}
+
+const walkInSchema = z.object({
+  code: z.string().trim().min(10).max(40),
+  who: z.union([
+    z.object({ playerId: z.uuid() }),
+    z.object({
+      firstName: z.string().trim().min(1, "Enter a first name").max(50),
+      lastName: z.string().trim().min(1, "Enter a last name").max(50),
+    }),
+  ]),
+});
+
+/** Add someone who showed up without an RSVP (any time, even after the cutoff). */
+export async function addWalkInAction(code: string, who: unknown): Promise<LineActionResult> {
+  const admin = await getAdminSession();
+  if (!admin) return notAdmin;
+  const parsed = walkInSchema.safeParse({ code, who });
+  if (!parsed.success) return { ok: false, error: "Pick a player or enter a first and last name." };
+  const result = await addWalkIn({ ...parsed.data, adminId: admin.adminId, now: new Date() });
+  const gameDay = (await loadAdminGameDay(parsed.data.code)) ?? undefined;
+  if (!result.ok) return { ok: false, error: arrivalErrors[result.error], gameDay };
+  if (!gameDay) return { ok: false, error: arrivalErrors.game_day_not_found };
   return { ok: true, gameDay };
 }
 

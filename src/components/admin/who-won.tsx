@@ -25,10 +25,15 @@ export function WhoWon({ gameDay, onResult, onUndo }: WhoWonProps) {
   if (!game) {
     return (
       <section className="rounded-3xl border border-dashed border-zinc-300 p-4 text-zinc-600 dark:border-zinc-700 dark:text-zinc-400">
-        Teams and the Who Won? button appear once {gameDay.line.rosterSize} are in.
+        {court.source === "arrivals"
+          ? `Game 1 is the first ${gameDay.line.rosterSize} to check in: ${court.here.length} here so far. Teams and Who Won? appear at ${gameDay.line.rosterSize}.`
+          : `Teams and the Who Won? button appear once ${gameDay.line.rosterSize} are in.`}
       </section>
     );
   }
+
+  // Before anyone's here the teams are only an RSVP preview: results start from real arrivals.
+  const canRecord = court.phase === "playing" || court.source === "arrivals";
 
   function record(winner: "A" | "B") {
     setConfirming(null);
@@ -51,12 +56,16 @@ export function WhoWon({ gameDay, onResult, onUndo }: WhoWonProps) {
           Game {game.number}: who won?
         </h2>
         <p className="text-sm text-zinc-500">
-          {game.tentative ? "Game 1 is saved with these teams when you tap the winner." : "Winners stay on. The next team comes up."}
+          {!canRecord
+            ? `Preview from RSVPs. Who Won? unlocks once ${gameDay.line.rosterSize} have checked in; game 1 is the first ${gameDay.line.rosterSize} to arrive.`
+            : game.tentative
+              ? "Game 1 is saved with these teams when you tap the winner."
+              : "Winners stay on. The next team comes up."}
         </p>
       </div>
       <Matchup game={game} highlight={none} />
 
-      {confirming ? (
+      {!canRecord ? null : confirming ? (
         <div className="flex flex-col gap-2 rounded-2xl bg-zinc-100 p-3 dark:bg-zinc-800" role="group" aria-label="Confirm winner">
           <p className="font-semibold">Team {confirming} won game {game.number}?</p>
           <div className="grid grid-cols-2 gap-2">
