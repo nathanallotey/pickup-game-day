@@ -48,6 +48,37 @@ export const dbEnv = loader(
   }),
 );
 
+/** Enough for magic-link sign-in and reading the session (no service role needed). */
+export const supabaseAuthEnv = loader(
+  "Supabase Auth",
+  z.object({
+    NEXT_PUBLIC_SUPABASE_URL: z.url(),
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().min(1),
+  }),
+);
+
+export function isSupabaseAuthConfigured(): boolean {
+  try {
+    supabaseAuthEnv();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Local development only: treat this email as signed in without a magic link,
+ * so admin screens can be tried against `npm run db:local`. Ignored unless
+ * NODE_ENV is "development" (never true on Vercel builds). Must also be an admin email.
+ */
+export function devSignedInEmail(): string | null {
+  if (process.env.NODE_ENV !== "development") return null;
+  const email = process.env.DEV_ADMIN_EMAIL?.trim().toLowerCase();
+  if (!email) return null;
+  // `npm run dev:local` sets "first-admin" so no personal email lives in package.json.
+  return email === "first-admin" ? (appEnv().ADMIN_EMAILS[0] ?? null) : email;
+}
+
 export const supabaseEnv = loader(
   "Supabase",
   z.object({

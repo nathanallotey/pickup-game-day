@@ -75,7 +75,10 @@ Web app for a pickup basketball group (~32 players). Players open a game day lin
 - Server Actions: validate with zod, identify the caller (device cookie or admin session), call a service. No business logic in components or actions. Actions return `ActionResult` with the fresh `GameDayState` so the tapping phone updates instantly.
 - Browser-bound game day data is built only by `buildGameDayState()` in `src/lib/game-day/public-state.ts` from the narrow `RosterRow` select in `load-state.ts`. Never widen that select with private columns.
 - Device identity: `src/lib/identity.ts` (httpOnly HMAC-signed `pgd_player` cookie, 400 days). Returning lookup by phone/email in `src/lib/services/players.ts`.
-- Next 16 + `cacheComponents`: anything reading cookies/DB in a page goes inside `<Suspense>`.
+- Next 16 + `cacheComponents`: anything reading cookies/DB in a page goes inside `<Suspense>`. A server component that reads the DB without touching cookies must `await connection()` first, or it gets frozen at build time.
+- Admin auth: `src/lib/auth.ts` is the only place that decides access (`requireAdmin`, `getAdminSession`, `getCreator`, `mayRequestMagicLink`). Every admin page AND every admin Server Action calls it; `src/proxy.ts` only refreshes the Supabase session and does an optimistic redirect. Magic links land on `/auth/callback` (PKCE code) or `/auth/confirm` (token_hash template). `DEV_ADMIN_EMAIL` is a local-dev-only stand-in, ignored outside `next dev`.
+- Game day creation rules (dates, codes, start times) are pure in `src/lib/schedule/plan.ts`; `src/lib/services/schedule.ts` writes them in one transaction, locking the location row while numbering -02/-03 codes.
+- Admin line fixes are pure in `src/lib/line/admin.ts` (remove; put back in original spot). Saying No keeps `line_key` so a mistaken No can be restored.
 - No magic numbers: roster size (10), reduced minimum (8), team sizes (5/4), height threshold (7) come from `app_settings` / constants in `lib/line/constants.ts`.
 
 ## Mobile-first UI conventions

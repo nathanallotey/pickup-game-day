@@ -2,14 +2,15 @@ import "server-only";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
-import { supabaseEnv } from "@/lib/env";
+import { supabaseAuthEnv, supabaseEnv } from "@/lib/env";
 
 /**
  * Per-request Supabase client bound to the visitor's auth cookies.
- * Use it to read the signed-in admin/player session (magic link).
+ * Use it to send magic links and read the signed-in admin/player session.
+ * Create a new one per request (never share across requests).
  */
 export async function createSupabaseServerClient() {
-  const env = supabaseEnv();
+  const env = supabaseAuthEnv();
   const cookieStore = await cookies();
 
   return createServerClient(env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE_ANON_KEY, {
@@ -24,7 +25,7 @@ export async function createSupabaseServerClient() {
           }
         } catch {
           // Called from a Server Component, where cookies are read-only.
-          // proxy.ts refreshes the session, so this is safe to ignore.
+          // src/proxy.ts refreshes the session, so this is safe to ignore.
         }
       },
     },

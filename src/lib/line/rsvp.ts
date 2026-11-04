@@ -44,6 +44,8 @@ export function sayYes(
 /**
  * Say No. Allowed any time, including after the cutoff. A player's +1 drops
  * with them. Everyone behind moves up because order is derived.
+ * `lineKey` is kept (it's ignored while the response is No) so an admin can
+ * put someone back in their original spot after a mistaken No.
  */
 export function sayNo(
   entries: readonly LineEntry[],
@@ -53,9 +55,7 @@ export function sayNo(
   return {
     ok: true,
     value: entries.map((entry) =>
-      entry.id === entryId || entry.hostEntryId === entryId
-        ? { ...entry, response: "no", lineKey: null }
-        : entry,
+      entry.id === entryId || entry.hostEntryId === entryId ? { ...entry, response: "no" } : entry,
     ),
   };
 }
@@ -116,7 +116,9 @@ export type LineEvent =
   /** Someone who was in the first 10 is no longer on the line. */
   | { type: "dropped_from_in"; entryId: string }
   /** Someone who was waiting is now in the first 10. */
-  | { type: "moved_up"; entryId: string };
+  | { type: "moved_up"; entryId: string }
+  /** Someone who was in the first 10 is now waiting (only an admin restoring an earlier spot does this). */
+  | { type: "bumped_to_waiting"; entryId: string };
 
 export type LineChange = {
   before: LineSplit;
@@ -145,8 +147,10 @@ export function diffLine(
   if (!before.isConfirmed && after.isConfirmed) events.push({ type: "became_confirmed" });
   if (before.isConfirmed && !after.isConfirmed) events.push({ type: "became_unconfirmed" });
 
+  const afterWaitingIds = new Set(after.waiting.map((entry) => entry.id));
   for (const entry of before.inLine) {
     if (!afterIds.has(entry.id)) events.push({ type: "dropped_from_in", entryId: entry.id });
+    else if (afterWaitingIds.has(entry.id)) events.push({ type: "bumped_to_waiting", entryId: entry.id });
   }
   for (const entry of after.inLine) {
     if (!beforeInIds.has(entry.id) && beforeWaitingIds.has(entry.id)) {

@@ -1,0 +1,106 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { removeEntryAction, restoreEntryAction, type LineActionResult } from "@/app/admin/actions";
+import type { AdminEntry } from "@/lib/game-day/admin-view";
+import type { AdminGameDay } from "@/lib/game-day/admin-load";
+
+export function LineManager({ initial }: { initial: AdminGameDay }) {
+  const [gameDay, setGameDay] = useState(initial);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ tone: "error" | "info"; text: string } | null>(null);
+  const [pending, startTransition] = useTransition();
+  const { line } = gameDay;
+
+  function run(action: () => Promise<LineActionResult>, success: string) {
+    setConfirming(null);
+    startTransition(async () => {
+      const result = await action();
+      if (result.gameDay) setGameDay(result.gameDay);
+      setMessage(result.ok ? { tone: "info", text: success } : { tone: "error", text: result.error });
+    });
+  }
+
+  const row = (entry: AdminEntry) => (
+    <li key={entry.entryId} className="flex min-h-16 items-center gap-3 px-3 py-2">
+      <span className="w-6 shrink-0 text-right text-sm font-semibold tabular-nums text-zinc-400">{entry.position ?? "–"}</span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-medium">{entry.name}</p>
+        {entry.isGuest ? <p className="truncate text-sm text-zinc-500">+1 with {entry.broughtBy}</p> : null}
+      </div>
+      {entry.status === "out" ? (
+        entry.canRestore ? (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => run(() => restoreEntryAction(gameDay.code, entry.entryId), `${entry.name} is back on the line.`)}
+            className="h-11 shrink-0 rounded-xl border-2 border-zinc-300 px-3 text-sm font-semibold active:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:active:bg-zinc-800"
+          >
+            Put back
+          </button>
+        ) : (
+          <span className="shrink-0 text-sm text-zinc-500">Host is out</span>
+        )
+      ) : confirming === entry.entryId ? (
+        <span className="flex shrink-0 gap-1">
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => run(() => removeEntryAction(gameDay.code, entry.entryId), `${entry.name} was removed.`)}
+            className="h-11 rounded-xl bg-red-600 px-3 text-sm font-semibold text-white disabled:opacity-50"
+          >
+            Remove
+          </button>
+          <button type="button" onClick={() => setConfirming(null)} className="h-11 rounded-xl px-2 text-sm font-medium text-zinc-600 dark:text-zinc-400">
+            Keep
+          </button>
+        </span>
+      ) : (
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => setConfirming(entry.entryId)}
+          aria-label={`Remove ${entry.name}`}
+          className="h-11 shrink-0 rounded-xl px-3 text-sm font-semibold text-red-600 active:bg-red-50 disabled:opacity-50 dark:active:bg-red-950/40"
+        >
+          Remove
+        </button>
+      )}
+    </li>
+  );
+
+  const list = (title: string, entries: AdminEntry[], empty: string, note?: string) => (
+    <section className="flex flex-col gap-2">
+      <h2 className="px-1 text-lg font-bold">
+        {title} <span className="font-normal text-zinc-500">({entries.length})</span>
+      </h2>
+      {entries.length === 0 ? (
+        <p className="px-1 text-zinc-500">{empty}</p>
+      ) : (
+        <ol className="divide-y divide-zinc-200 overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900">
+          {entries.map(row)}
+        </ol>
+      )}
+      {note ? <p className="px-1 text-sm text-zinc-500">{note}</p> : null}
+    </section>
+  );
+
+  return (
+    <div className="flex flex-col gap-5">
+      <p className={`rounded-2xl p-3 font-semibold ${line.isConfirmed ? "bg-emerald-600 text-white" : "bg-zinc-100 dark:bg-zinc-800"}`}>
+        {Math.min(line.count, line.rosterSize)} of {line.rosterSize} · {line.isConfirmed ? "Confirmed" : `Need ${line.rosterSize - line.count} more`}
+      </p>
+      {message ? (
+        <p
+          role={message.tone === "error" ? "alert" : "status"}
+          className={`rounded-2xl p-3 ${message.tone === "error" ? "bg-red-50 text-red-800 dark:bg-red-950/60 dark:text-red-200" : "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"}`}
+        >
+          {message.text}
+        </p>
+      ) : null}
+      {list("In", line.inLine, "Nobody yet.", "Removing someone moves the next waiting player up. Their +1 goes too.")}
+      {list("Waiting", line.waiting, "Nobody waiting.")}
+      {list("Said no / removed", line.out, "Nobody.", "Put back returns them to the spot they had when they first said Yes.")}
+    </div>
+  );
+}
