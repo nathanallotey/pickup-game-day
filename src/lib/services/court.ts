@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Tx } from "@/lib/db/client";
-import { gameDays, gamePlayers, games, lineEntries, players } from "@/lib/db/schema";
+import { gameDays, gamePlayers, games, lineEntries, players, type UndoSnapshot } from "@/lib/db/schema";
 import { FULL_TEAM_SIZE } from "@/lib/line/constants";
 import { courtQueue, planNextGame, tentativeTeams } from "@/lib/line/court";
 import { splitLine } from "@/lib/line/order";
@@ -107,9 +107,25 @@ export async function recordWinner(input: {
 
     const plan = planNextGame({ winners, losers, queue, teamSize, rng: input.rng });
 
+    // Remember where the losers we're about to send back were, so Undo can restore it exactly.
+    const rowsById = new Map(line.rows.map((row) => [row.id, row]));
+    const undoSnapshot: UndoSnapshot = {
+      queue: plan.losersToBack.map((entryId) => {
+        const row = rowsById.get(entryId);
+        return { entryId, queueKey: row?.queueKey?.toISOString() ?? null, queueTiebreak: row?.queueTiebreak ?? 0 };
+      }),
+    };
+
     const [next] = await tx
       .insert(games)
-      .values({ gameDayId: gameDay.id, number: finishedNumber + 1, teamSize, status: "playing", startedAt: input.now })
+      .values({
+        gameDayId: gameDay.id,
+        number: finishedNumber + 1,
+        teamSize,
+        status: "playing",
+        startedAt: input.now,
+        undoSnapshot,
+      })
       .returning({ id: games.id });
     await tx.insert(gamePlayers).values([
       ...plan.stayOn.map((lineEntryId) => ({ gameId: next.id, lineEntryId, team: input.winner })),
@@ -138,6 +154,62 @@ export async function recordWinner(input: {
       .set({ version: sql`${gameDays.version} + 1` })
       .where(eq(gameDays.id, gameDay.id));
     return { ok: true, value: { finishedGame: finishedNumber, nextGame: finishedNumber + 1 } };
+  });
+  return result ?? { ok: false, error: "game_day_not_found" };
+}
+
+export type UndoError = "game_day_not_found" | "nothing_to_undo" | "stale";
+
+/**
+ * Undo the most recent Who Won? tap: the game it finished goes back on court
+ * (or, for game 1, back to the tentative teams), the game it started is
+ * deleted, and the losers it sent to the back return to their old spots.
+ * `finishedGame` must be the game whose result is being undone (double-tap guard).
+ */
+export async function undoLastResult(input: {
+  code: string;
+  finishedGame: number;
+}): Promise<Result<{ undoneGame: number }, UndoError>> {
+  const result = await withLockedGameDay(input.code, async (tx, gameDay): Promise<Result<{ undoneGame: number }, UndoError>> => {
+    const dayGames = await tx.select().from(games).where(eq(games.gameDayId, gameDay.id)).orderBy(asc(games.number));
+    const current = dayGames.find((game) => game.status === "playing");
+    const finished = current ? dayGames.find((game) => game.number === current.number - 1) : undefined;
+    if (!current || !finished) return { ok: false, error: "nothing_to_undo" };
+    if (finished.number !== input.finishedGame) return { ok: false, error: "stale" };
+
+    for (const entry of current.undoSnapshot?.queue ?? []) {
+      await tx
+        .update(lineEntries)
+        .set({ queueKey: entry.queueKey ? new Date(entry.queueKey) : null, queueTiebreak: entry.queueTiebreak })
+        .where(and(eq(lineEntries.id, entry.entryId), eq(lineEntries.gameDayId, gameDay.id)));
+    }
+
+    await tx.delete(games).where(eq(games.id, current.id)); // its game_players go with it
+    await tx
+      .update(lineEntries)
+      .set({ courtState: "waiting" })
+      .where(and(eq(lineEntries.gameDayId, gameDay.id), eq(lineEntries.courtState, "on_court")));
+
+    if (finished.number === 1) {
+      // Game 1 was saved by the first tap; undoing it returns to the tentative teams.
+      await tx.delete(games).where(eq(games.id, finished.id));
+      await tx.update(gameDays).set({ status: "scheduled", teamMode: null }).where(eq(gameDays.id, gameDay.id));
+    } else {
+      await tx.update(games).set({ status: "playing", winner: null, finishedAt: null }).where(eq(games.id, finished.id));
+      const roster = await tx.select({ id: gamePlayers.lineEntryId }).from(gamePlayers).where(eq(gamePlayers.gameId, finished.id));
+      if (roster.length > 0) {
+        await tx
+          .update(lineEntries)
+          .set({ courtState: "on_court" })
+          .where(inArray(lineEntries.id, roster.map((row) => row.id)));
+      }
+    }
+
+    await tx
+      .update(gameDays)
+      .set({ version: sql`${gameDays.version} + 1` })
+      .where(eq(gameDays.id, gameDay.id));
+    return { ok: true, value: { undoneGame: finished.number } };
   });
   return result ?? { ok: false, error: "game_day_not_found" };
 }

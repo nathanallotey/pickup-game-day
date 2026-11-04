@@ -78,7 +78,7 @@ Web app for a pickup basketball group (~32 players). Players open a game day lin
 - Next 16 + `cacheComponents`: anything reading cookies/DB in a page goes inside `<Suspense>`. A server component that reads the DB without touching cookies must `await connection()` first, or it gets frozen at build time.
 - Admin auth: `src/lib/auth.ts` is the only place that decides access (`requireAdmin`, `getAdminSession`, `getCreator`, `mayRequestMagicLink`). Every admin page AND every admin Server Action calls it; `src/proxy.ts` only refreshes the Supabase session and does an optimistic redirect. Magic links land on `/auth/callback` (PKCE code) or `/auth/confirm` (token_hash template). `DEV_ADMIN_EMAIL` is a local-dev-only stand-in, ignored outside `next dev`.
 - Game day creation rules (dates, codes, start times) are pure in `src/lib/schedule/plan.ts`; `src/lib/services/schedule.ts` writes them in one transaction, locking the location row while numbering -02/-03 codes.
-- Court (game day): pure rules in `src/lib/line/court.ts` build on Phase 3 `makeFirstTeams` / `rotate`. Game 1's tentative teams use a seeded draw (`tentativeTeams`) so every phone and the admin's first Who Won? tap agree. `src/lib/services/court.ts` `recordWinner` saves game 1 from those teams on the first tap, rotates, and guards double taps with `gameNumber`. **Until "I'm here" check-in exists, the court line is seeded from the RSVP line** (`courtQueue` falls back to `line_key`); check-in should set `queue_key` from arrival instead.
+- Court (game day): pure rules in `src/lib/line/court.ts` build on Phase 3 `makeFirstTeams` / `rotate`. Game 1's tentative teams use a seeded draw (`tentativeTeams`) so every phone and the admin's first Who Won? tap agree. `src/lib/services/court.ts` `recordWinner` saves game 1 from those teams on the first tap, rotates, and guards double taps with `gameNumber`. Each tap stores an `undo_snapshot` on the game it creates; `undoLastResult` undoes only the most recent result (undoing game 1 returns to the tentative teams). **Until "I'm here" check-in exists, the court line is seeded from the RSVP line** (`courtQueue` falls back to `line_key`); check-in should set `queue_key` from arrival instead.
 - Admin line fixes are pure in `src/lib/line/admin.ts` (remove; put back in original spot). Saying No keeps `line_key` so a mistaken No can be restored.
 - No magic numbers: roster size (10), reduced minimum (8), team sizes (5/4), height threshold (7) come from `app_settings` / constants in `lib/line/constants.ts`.
 
@@ -101,7 +101,7 @@ Web app for a pickup basketball group (~32 players). Players open a game day lin
 - DB naming: snake_case tables/columns; enums as Postgres enums. Every schema change = a new migration file; never edit an applied migration. New tables must enable RLS and revoke browser access unless they're intentionally public.
 - Dates: use `@date-fns/tz` with `"America/Chicago"`; never `new Date().toLocaleString()` without the zone.
 - Env vars validated at boot in `src/lib/env.ts`. Never commit `.env*` (except `.env.example`).
-- Tests next to code (`*.test.ts`). Run `npm test`, `npm run typecheck`, and `npm run lint` before calling work done.
+- Tests next to code (`*.test.ts`). Service tests run the real transactions against in-memory Postgres with the real migrations via `src/test/test-database.ts` (start it in `beforeAll`, then dynamically import the service). Run `npm test`, `npm run typecheck`, and `npm run lint` before calling work done.
 
 ## Commands
 

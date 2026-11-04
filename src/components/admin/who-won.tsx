@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { recordWinnerAction, type LineActionResult } from "@/app/admin/actions";
+import { recordWinnerAction, undoResultAction, type LineActionResult } from "@/app/admin/actions";
 import { GameHistory, Matchup } from "@/components/game-day/court-view";
 import { formatHeight } from "@/components/game-day/format";
 import type { AdminGameDay } from "@/lib/game-day/admin-load";
@@ -11,11 +11,13 @@ const none = new Set<string>();
 type WhoWonProps = {
   gameDay: AdminGameDay;
   onResult: (result: LineActionResult) => void;
+  onUndo: (result: LineActionResult, undone: { number: number; winner: "A" | "B" | null }) => void;
 };
 
 /** After each game, an admin taps the winner. Shows who's on now and who's up next. */
-export function WhoWon({ gameDay, onResult }: WhoWonProps) {
+export function WhoWon({ gameDay, onResult, onUndo }: WhoWonProps) {
   const [confirming, setConfirming] = useState<"A" | "B" | null>(null);
+  const [confirmingUndo, setConfirmingUndo] = useState(false);
   const [pending, startTransition] = useTransition();
   const { court } = gameDay;
   const game = court.current;
@@ -31,6 +33,15 @@ export function WhoWon({ gameDay, onResult }: WhoWonProps) {
   function record(winner: "A" | "B") {
     setConfirming(null);
     startTransition(async () => onResult(await recordWinnerAction(gameDay.code, game!.number, winner)));
+  }
+
+  // Only the most recent result can be undone: the game right before the one on court.
+  const lastResult = court.phase === "playing" ? court.history[0] : undefined;
+  function undo() {
+    if (!lastResult) return;
+    setConfirmingUndo(false);
+    const undone = { number: lastResult.number, winner: lastResult.winner };
+    startTransition(async () => onUndo(await undoResultAction(gameDay.code, lastResult.number), undone));
   }
 
   return (
@@ -82,6 +93,48 @@ export function WhoWon({ gameDay, onResult }: WhoWonProps) {
           ))}
         </div>
       )}
+
+      {lastResult ? (
+        confirmingUndo ? (
+          <div className="flex flex-col gap-2 rounded-2xl bg-amber-50 p-3 text-amber-950 dark:bg-amber-950/50 dark:text-amber-100" role="group" aria-label="Confirm undo">
+            <p className="font-semibold">
+              Undo “Game {lastResult.number}: Team {lastResult.winner} won”?
+            </p>
+            <p className="text-sm">
+              {lastResult.number === 1
+                ? "Game 1 goes back to the original teams."
+                : `Game ${lastResult.number} goes back on court and the line returns to how it was.`}
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={pending}
+                onClick={undo}
+                className="h-12 rounded-2xl bg-amber-600 font-semibold text-white disabled:opacity-60"
+              >
+                {pending ? "Undoing…" : "Yes, undo"}
+              </button>
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => setConfirmingUndo(false)}
+                className="h-12 rounded-2xl border-2 border-amber-300 font-semibold dark:border-amber-700"
+              >
+                Keep it
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={pending || confirming !== null}
+            onClick={() => setConfirmingUndo(true)}
+            className="h-11 self-start px-1 text-sm font-semibold text-amber-700 underline-offset-2 hover:underline disabled:opacity-50 dark:text-amber-400"
+          >
+            ↶ Undo “Game {lastResult.number}: Team {lastResult.winner} won”
+          </button>
+        )
+      ) : null}
 
       <div className="flex flex-col gap-1 px-1">
         <h3 className="font-bold">Up next</h3>

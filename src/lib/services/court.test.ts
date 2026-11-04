@@ -1,0 +1,122 @@
+/**
+ * Service tests: the real recordWinner / undoLastResult transactions against
+ * an in-memory Postgres running the real migrations.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { seedGameDay, startTestDatabase, type TestDatabase } from "@/test/test-database";
+import type { PublicCourt } from "@/lib/game-day/public-state";
+import { seededRng } from "@/lib/line/random";
+
+let database: TestDatabase;
+// Imported after the test database sets DATABASE_URL.
+let services: typeof import("./court");
+let loadState: typeof import("@/lib/game-day/load-state");
+
+beforeAll(async () => {
+  database = await startTestDatabase();
+  services = await import("./court");
+  loadState = await import("@/lib/game-day/load-state");
+}, 30_000);
+
+afterAll(async () => {
+  await database?.stop();
+});
+
+const names = (players: { name: string }[]) => players.map((p) => p.name);
+async function court(code: string): Promise<PublicCourt> {
+  const state = await loadState.loadGameDayState(code, null);
+  if (!state) throw new Error(`no game day ${code}`);
+  return state.gameDay.court;
+}
+async function lineRows(code: string) {
+  const { rows } = await database.db.query(
+    `select le.id, le.court_state, le.queue_key, le.queue_tiebreak
+     from line_entries le join game_days gd on gd.id = le.game_day_id
+     where gd.code = $1 order by le.id`,
+    [code],
+  );
+  return rows;
+}
+const record = (code: string, gameNumber: number, winner: "A" | "B", seed = 1) =>
+  services.recordWinner({ code, gameNumber, winner, now: new Date(), rng: seededRng(seed) });
+
+describe("Who won? and Undo, against the real schema", () => {
+  it("refuses a result before 10 are in", async () => {
+    await seedGameDay(database.db, "20261201-MDYMCA", 9);
+    expect(await record("20261201-MDYMCA", 1, "A")).toEqual({ ok: false, error: "not_confirmed" });
+  });
+
+  it("undoing game 1 goes back to the same tentative teams", async () => {
+    const code = "20261202-MDYMCA";
+    await seedGameDay(database.db, code, 12);
+    const before = await court(code);
+    expect(before.phase).toBe("before");
+
+    expect(await record(code, 1, "A")).toEqual({ ok: true, value: { finishedGame: 1, nextGame: 2 } });
+    const during = await court(code);
+    expect(during.current?.number).toBe(2);
+    expect(names(during.current!.teamA)).toEqual(names(before.current!.teamA)); // winners stayed
+    expect(during.history).toHaveLength(1);
+
+    expect(await services.undoLastResult({ code, finishedGame: 1 })).toEqual({ ok: true, value: { undoneGame: 1 } });
+    const after = await court(code);
+    expect(after).toEqual(before);
+
+    const { rows } = await database.db.query<{ status: string; on_court: number; games: number }>(
+      `select gd.status,
+              (select count(*)::int from line_entries le where le.game_day_id = gd.id and le.court_state = 'on_court') as on_court,
+              (select count(*)::int from games g where g.game_day_id = gd.id) as games
+       from game_days gd where gd.code = $1`,
+      [code],
+    );
+    expect(rows[0]).toEqual({ status: "scheduled", on_court: 0, games: 0 });
+  });
+
+  it("undoing game 2 puts game 2 back on court and the losers back in their old spots", async () => {
+    const code = "20261203-MDYMCA";
+    await seedGameDay(database.db, code, 13); // 3 waiting
+    await record(code, 1, "B", 7);
+    const game2 = await court(code);
+    const rowsDuringGame2 = await lineRows(code);
+
+    await record(code, 2, "A", 8); // challengers win; some losers go to the back
+    const game3 = await court(code);
+    expect(game3.current?.number).toBe(3);
+    expect(game3.history.map((g) => g.number)).toEqual([2, 1]);
+    expect(await lineRows(code)).not.toEqual(rowsDuringGame2);
+
+    expect(await services.undoLastResult({ code, finishedGame: 2 })).toEqual({ ok: true, value: { undoneGame: 2 } });
+    expect(await court(code)).toEqual(game2);
+    // Not just the screen: every line entry's court state and queue position is exactly as before.
+    expect(await lineRows(code)).toEqual(rowsDuringGame2);
+
+    // And the game can be recorded again, this time correctly.
+    expect(await record(code, 2, "B", 9)).toEqual({ ok: true, value: { finishedGame: 2, nextGame: 3 } });
+    expect((await court(code)).history[0]).toMatchObject({ number: 2, winner: "B" });
+  });
+
+  it("guards against double taps and stale screens", async () => {
+    const code = "20261204-MDYMCA";
+    await seedGameDay(database.db, code, 10);
+    expect(await services.undoLastResult({ code, finishedGame: 1 })).toEqual({ ok: false, error: "nothing_to_undo" });
+
+    await record(code, 1, "A");
+    expect(await record(code, 1, "A")).toEqual({ ok: false, error: "stale" }); // second tap on game 1
+    expect(await services.undoLastResult({ code, finishedGame: 5 })).toEqual({ ok: false, error: "stale" });
+
+    expect((await services.undoLastResult({ code, finishedGame: 1 })).ok).toBe(true);
+    expect(await services.undoLastResult({ code, finishedGame: 1 })).toEqual({ ok: false, error: "nothing_to_undo" });
+  });
+
+  it("nobody waiting: the losers run it back, and undo still restores", async () => {
+    const code = "20261205-MDYMCA";
+    await seedGameDay(database.db, code, 10);
+    await record(code, 1, "A");
+    const game2 = await court(code);
+    expect(game2.current?.teamB).toHaveLength(5);
+    expect(game2.upNext).toEqual([]);
+    await record(code, 2, "B");
+    expect((await services.undoLastResult({ code, finishedGame: 2 })).ok).toBe(true);
+    expect(await court(code)).toEqual(game2);
+  });
+});

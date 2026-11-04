@@ -8,6 +8,7 @@ import {
   customType,
   date,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   primaryKey,
@@ -138,8 +139,15 @@ export const games = pgTable("games", {
   winner: teamSide("winner"),
   startedAt: tstz("started_at").notNull().defaultNow(),
   finishedAt: tstz("finished_at"),
+  /** Set on a game created by a Who Won? tap: what that tap changed, so it can be undone. */
+  undoSnapshot: jsonb("undo_snapshot").$type<UndoSnapshot>(),
   createdAt: createdAt(),
 });
+
+/** Previous queue position of every line entry a Who Won? tap moved. */
+export type UndoSnapshot = {
+  queue: { entryId: string; queueKey: string | null; queueTiebreak: number }[];
+};
 
 export const gamePlayers = pgTable(
   "game_players",

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getAdminSession } from "@/lib/auth";
 import { loadAdminGameDay, type AdminGameDay } from "@/lib/game-day/admin-load";
 import { removeFromLine, restoreToLine, type AdminLineServiceError } from "@/lib/services/admin-line";
-import { recordWinner, type RecordWinnerError } from "@/lib/services/court";
+import { recordWinner, undoLastResult, type RecordWinnerError, type UndoError } from "@/lib/services/court";
 import { setPlayersCanCreateGames } from "@/lib/services/settings";
 
 export type LineActionResult = { ok: true; gameDay: AdminGameDay } | { ok: false; error: string; gameDay?: AdminGameDay };
@@ -63,6 +63,25 @@ export async function recordWinnerAction(code: string, gameNumber: number, winne
   const gameDay = (await loadAdminGameDay(input.code)) ?? undefined;
   if (!result.ok) return { ok: false, error: winnerErrors[result.error], gameDay };
   if (!gameDay) return { ok: false, error: winnerErrors.game_day_not_found };
+  return { ok: true, gameDay };
+}
+
+const undoErrors: Record<UndoError, string> = {
+  game_day_not_found: "We couldn't find that game day.",
+  nothing_to_undo: "There's no result to undo.",
+  stale: "That result already changed. Here's the latest.",
+};
+
+/** Undo the most recent Who Won? tap. */
+export async function undoResultAction(code: string, finishedGame: number): Promise<LineActionResult> {
+  if (!(await getAdminSession())) return notAdmin;
+  const input = z
+    .object({ code: z.string().trim().min(10).max(40), finishedGame: z.number().int().min(1).max(999) })
+    .parse({ code, finishedGame });
+  const result = await undoLastResult(input);
+  const gameDay = (await loadAdminGameDay(input.code)) ?? undefined;
+  if (!result.ok) return { ok: false, error: undoErrors[result.error], gameDay };
+  if (!gameDay) return { ok: false, error: undoErrors.game_day_not_found };
   return { ok: true, gameDay };
 }
 

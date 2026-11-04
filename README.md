@@ -6,7 +6,7 @@ RSVP and court-rotation app for a pickup basketball group. See `SPEC.md` (rules)
 
 1. `npm install`
 2. Copy `.env.example` to `.env.local` and fill in the values.
-3. Run each file in `supabase/migrations/` in name order in the Supabase SQL Editor (currently two).
+3. Run each file in `supabase/migrations/` in name order in the Supabase SQL Editor (currently three).
 4. `npm run dev` → http://localhost:3000
 
 ### Admin sign-in (Supabase Auth)

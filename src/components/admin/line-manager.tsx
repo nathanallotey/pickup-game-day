@@ -99,6 +99,14 @@ export function LineManager({ initial }: { initial: AdminGameDay }) {
               : { tone: "error", text: result.error },
           );
         }}
+        onUndo={(result, undone) => {
+          if (result.gameDay) setGameDay(result.gameDay);
+          setMessage(
+            result.ok
+              ? { tone: "info", text: `Undone: Game ${undone.number} (Team ${undone.winner} won). Tap the right winner.` }
+              : { tone: "error", text: result.error },
+          );
+        }}
       />
       <p className={`rounded-2xl p-3 font-semibold ${line.isConfirmed ? "bg-emerald-600 text-white" : "bg-zinc-100 dark:bg-zinc-800"}`}>
         {Math.min(line.count, line.rosterSize)} of {line.rosterSize} · {line.isConfirmed ? "Confirmed" : `Need ${line.rosterSize - line.count} more`}
