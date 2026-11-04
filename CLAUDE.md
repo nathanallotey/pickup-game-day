@@ -68,7 +68,7 @@ Web app for a pickup basketball group (~32 players). Players open a game day lin
 - **All spec rules live in `src/lib/line/`** as pure functions. No DB, no `Date.now()`, no `Math.random()` inside — pass `now` and an `rng` in. Every spec bullet gets a test.
 - **Only `src/lib/services/` writes game state.** Every write runs in one transaction that first does `SELECT … FOR UPDATE` on the `game_days` row, then calls `lib/line`, persists, and increments `game_days.version`.
 - Services return **events** (`became_confirmed`, `dropped_from_in`, `moved_up`). Server Actions send emails from those events in `after()`, deduped via `email_log`.
-- Order is **derived**, never stored as numeric positions. RSVP line: `(line_key, id)`. Court queue: present + waiting, `(queue_key, queue_tiebreak, id)`; `queue_key` starts as `arrived_at`, and losers get a fresh `queue_key` with a random tiebreak.
+- Order is **derived**, never stored as numeric positions. RSVP line: always rank in TS with `rankLine()` (`line_key`, then players before guests on ties, then `id`; guests whose host isn't on the line are dropped). Court queue: present + waiting, `(queue_key, queue_tiebreak, id)`; `queue_key` starts as `arrived_at`, and losers get a fresh `queue_key` with a random tiebreak.
 - Realtime: clients subscribe to UPDATEs on their `game_days` row only, then refetch `/api/g/[code]/state`. Also refetch on `visibilitychange`/focus (phones drop sockets).
 - **Never send phone numbers, emails, age, or birth month/year to the browser** except a player's own data on `/me`. Public payloads are built by one sanitizer function.
 - RLS enabled on every table. `anon` may SELECT only `game_days` and `locations`. The service-role key and DB URL are server-only.
