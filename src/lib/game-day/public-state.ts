@@ -3,9 +3,10 @@
  * Built from an explicit, narrow row type, so phone numbers, emails, age and
  * birth dates can't leak even by accident. Shared by the server and client.
  */
-import { ROSTER_SIZE } from "@/lib/line/constants";
+import { FULL_TEAM_SIZE, ROSTER_SIZE } from "@/lib/line/constants";
+import { courtQueue, tentativeTeams } from "@/lib/line/court";
 import { canSayYes } from "@/lib/line/cutoff";
-import { splitLine, type RankedEntry } from "@/lib/line/order";
+import { splitLine, type LineSplit, type RankedEntry } from "@/lib/line/order";
 
 /** What the loader selects per line entry. Deliberately has no private columns. */
 export type RosterRow = {
@@ -21,6 +22,37 @@ export type RosterRow = {
   entryLastName: string | null;
   heightIn: number | null;
   weightLb: number | null;
+  /** Court state (game day). Not personal data. */
+  courtState: "waiting" | "on_court";
+  queueKey: Date | null;
+  queueTiebreak: number;
+};
+
+/** A game of the day and who played on each side. */
+export type GameRow = { id: string; number: number; status: "playing" | "done"; winner: "A" | "B" | null; teamSize: number };
+export type GamePlayerRow = { gameId: string; entryId: string; team: "A" | "B" };
+
+export type PublicTeamPlayer = { entryId: string; name: string; heightIn: number | null; isGuest: boolean };
+
+export type PublicGame = {
+  number: number;
+  teamA: PublicTeamPlayer[];
+  teamB: PublicTeamPlayer[];
+  winner: "A" | "B" | null;
+};
+
+export type PublicCourt = {
+  /** "before": nobody has played yet. "playing": an admin has recorded at least one result. */
+  phase: "before" | "playing";
+  /** The game on court now (or the tentative game 1). Null until 10 are in. */
+  current: (PublicGame & { tentative: boolean; mode: "height" | "random" | null }) | null;
+  /** The next team waiting to play the winners. */
+  upNext: PublicTeamPlayer[];
+  /** Everyone waiting after Up Next, in order. */
+  restOfLine: PublicTeamPlayer[];
+  /** Finished games, newest first. */
+  history: PublicGame[];
+  teamSize: number;
 };
 
 export type PublicRosterEntry = {
@@ -48,6 +80,7 @@ export type PublicGameDay = {
   isConfirmed: boolean;
   inLine: PublicRosterEntry[];
   waiting: PublicRosterEntry[];
+  court: PublicCourt;
   version: number;
 };
 
@@ -99,6 +132,8 @@ export type BuildInput = {
   };
   location: { name: string; address: string };
   rows: readonly RosterRow[];
+  games?: readonly GameRow[];
+  gamePlayers?: readonly GamePlayerRow[];
   rosterSize?: number;
   viewer: { id: string; firstName: string; lastName: string } | null;
   now: Date;
@@ -108,6 +143,8 @@ export function buildGameDayState({
   gameDay,
   location,
   rows,
+  games = [],
+  gamePlayers = [],
   rosterSize = ROSTER_SIZE,
   viewer,
   now,
@@ -151,10 +188,97 @@ export function buildGameDayState({
     isConfirmed: split.isConfirmed,
     inLine: split.inLine.map(toPublic),
     waiting: split.waiting.map(toPublic),
+    court: buildCourt({ gameDayId: gameDay.id, rows, byId, split, games, gamePlayers }),
     version: gameDay.version,
   };
 
   return { gameDay: publicGameDay, viewer: viewer ? buildViewer(viewer, rows, split) : null };
+}
+
+function buildCourt({
+  gameDayId,
+  rows,
+  byId,
+  split,
+  games,
+  gamePlayers,
+}: {
+  gameDayId: string;
+  rows: readonly RosterRow[];
+  byId: ReadonlyMap<string, RosterRow>;
+  split: LineSplit;
+  games: readonly GameRow[];
+  gamePlayers: readonly GamePlayerRow[];
+}): PublicCourt {
+  const onLine = new Set(split.ranked.map((entry) => entry.id));
+  const player = (entryId: string): PublicTeamPlayer | null => {
+    const row = byId.get(entryId);
+    if (!row) return null;
+    const { firstName, lastName } = rowName(row);
+    return { entryId, name: shortName(firstName, lastName), heightIn: row.heightIn, isGuest: row.hostEntryId !== null };
+  };
+  const players = (ids: readonly string[]) => ids.map(player).filter((p): p is PublicTeamPlayer => p !== null);
+  const side = (game: GameRow, team: "A" | "B", onlyOnLine: boolean) =>
+    players(
+      gamePlayers
+        .filter((gp) => gp.gameId === game.id && gp.team === team && (!onlyOnLine || onLine.has(gp.entryId)))
+        .map((gp) => gp.entryId),
+    );
+
+  const history = games
+    .filter((game) => game.status === "done")
+    .sort((a, b) => b.number - a.number)
+    .map((game) => ({ number: game.number, teamA: side(game, "A", false), teamB: side(game, "B", false), winner: game.winner }));
+
+  const playing = games.find((game) => game.status === "playing");
+  if (playing) {
+    const queue = players(
+      courtQueue(
+        rows.map((row) => ({
+          id: row.entryId,
+          onLine: onLine.has(row.entryId),
+          courtState: row.courtState,
+          queueKey: row.queueKey,
+          queueTiebreak: row.queueTiebreak,
+          lineKey: row.lineKey,
+        })),
+      ),
+    );
+    return {
+      phase: "playing",
+      current: {
+        number: playing.number,
+        teamA: side(playing, "A", true),
+        teamB: side(playing, "B", true),
+        winner: null,
+        tentative: false,
+        mode: null,
+      },
+      upNext: queue.slice(0, playing.teamSize),
+      restOfLine: queue.slice(playing.teamSize),
+      history,
+      teamSize: playing.teamSize,
+    };
+  }
+
+  const teamSize = FULL_TEAM_SIZE;
+  const waiting = players(split.waiting.map((entry) => entry.id));
+  if (!split.isConfirmed) {
+    return { phase: "before", current: null, upNext: waiting.slice(0, teamSize), restOfLine: waiting.slice(teamSize), history, teamSize };
+  }
+  // Same seeded draw the admin's first Who Won? tap saves as game 1.
+  const teams = tentativeTeams(
+    gameDayId,
+    split.inLine.map((entry) => ({ id: entry.id, heightIn: byId.get(entry.id)?.heightIn ?? null })),
+  );
+  return {
+    phase: "before",
+    current: { number: 1, teamA: players(teams.teamA), teamB: players(teams.teamB), winner: null, tentative: true, mode: teams.mode },
+    upNext: waiting.slice(0, teamSize),
+    restOfLine: waiting.slice(teamSize),
+    history,
+    teamSize,
+  };
 }
 
 function buildViewer(

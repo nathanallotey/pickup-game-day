@@ -6,7 +6,8 @@ import { splitLine } from "@/lib/line/order";
 import { normalizeGameDayCode } from "@/lib/services/game-day";
 import { getSettings } from "@/lib/services/settings";
 import { buildAdminLine, type AdminLine } from "./admin-view";
-import type { RosterRow } from "./public-state";
+import { loadGameDayState } from "./load-state";
+import type { PublicCourt, RosterRow } from "./public-state";
 
 /** Same narrow select as the public page: never phone, email, or age. */
 const rosterColumns = {
@@ -22,6 +23,9 @@ const rosterColumns = {
   entryLastName: lineEntries.lastName,
   heightIn: players.heightIn,
   weightLb: players.weightLb,
+  courtState: lineEntries.courtState,
+  queueKey: lineEntries.queueKey,
+  queueTiebreak: lineEntries.queueTiebreak,
 };
 
 export type AdminGameDaySummary = {
@@ -78,6 +82,8 @@ export type AdminGameDay = {
   rsvpClosesAt: string;
   location: { name: string; address: string };
   line: AdminLine;
+  /** Teams, Up Next and today's results: the same view players see. */
+  court: PublicCourt;
 };
 
 export async function loadAdminGameDay(code: string): Promise<AdminGameDay | null> {
@@ -103,11 +109,15 @@ export async function loadAdminGameDay(code: string): Promise<AdminGameDay | nul
     .leftJoin(players, eq(players.id, lineEntries.playerId))
     .where(eq(lineEntries.gameDayId, day.id));
 
+  const publicState = await loadGameDayState(day.code, null);
+  if (!publicState) return null;
+
   return {
     code: day.code,
     startsAt: day.startsAt.toISOString(),
     rsvpClosesAt: day.rsvpClosesAt.toISOString(),
     location: { name: day.locationName, address: day.locationAddress },
     line: buildAdminLine(rows, rosterSize),
+    court: publicState.gameDay.court,
   };
 }

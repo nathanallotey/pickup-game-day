@@ -1,0 +1,112 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { recordWinnerAction, type LineActionResult } from "@/app/admin/actions";
+import { GameHistory, Matchup } from "@/components/game-day/court-view";
+import { formatHeight } from "@/components/game-day/format";
+import type { AdminGameDay } from "@/lib/game-day/admin-load";
+
+const none = new Set<string>();
+
+type WhoWonProps = {
+  gameDay: AdminGameDay;
+  onResult: (result: LineActionResult) => void;
+};
+
+/** After each game, an admin taps the winner. Shows who's on now and who's up next. */
+export function WhoWon({ gameDay, onResult }: WhoWonProps) {
+  const [confirming, setConfirming] = useState<"A" | "B" | null>(null);
+  const [pending, startTransition] = useTransition();
+  const { court } = gameDay;
+  const game = court.current;
+
+  if (!game) {
+    return (
+      <section className="rounded-3xl border border-dashed border-zinc-300 p-4 text-zinc-600 dark:border-zinc-700 dark:text-zinc-400">
+        Teams and the Who Won? button appear once {gameDay.line.rosterSize} are in.
+      </section>
+    );
+  }
+
+  function record(winner: "A" | "B") {
+    setConfirming(null);
+    startTransition(async () => onResult(await recordWinnerAction(gameDay.code, game!.number, winner)));
+  }
+
+  return (
+    <section className="flex flex-col gap-3 rounded-3xl border-2 border-orange-600 p-3" aria-labelledby="who-won-heading">
+      <div className="px-1">
+        <h2 id="who-won-heading" className="text-xl font-bold">
+          Game {game.number}: who won?
+        </h2>
+        <p className="text-sm text-zinc-500">
+          {game.tentative ? "Game 1 is saved with these teams when you tap the winner." : "Winners stay on. The next team comes up."}
+        </p>
+      </div>
+      <Matchup game={game} highlight={none} />
+
+      {confirming ? (
+        <div className="flex flex-col gap-2 rounded-2xl bg-zinc-100 p-3 dark:bg-zinc-800" role="group" aria-label="Confirm winner">
+          <p className="font-semibold">Team {confirming} won game {game.number}?</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => record(confirming)}
+              className="h-14 rounded-2xl bg-emerald-600 text-lg font-semibold text-white disabled:opacity-60"
+            >
+              {pending ? "Saving…" : `Yes, Team ${confirming}`}
+            </button>
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => setConfirming(null)}
+              className="h-14 rounded-2xl border-2 border-zinc-300 text-lg font-semibold dark:border-zinc-600"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-2">
+          {(["A", "B"] as const).map((side) => (
+            <button
+              key={side}
+              type="button"
+              disabled={pending}
+              onClick={() => setConfirming(side)}
+              className="h-14 rounded-2xl bg-orange-600 text-lg font-semibold text-white active:bg-orange-700 disabled:opacity-60"
+            >
+              Team {side} won
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-1 px-1">
+        <h3 className="font-bold">Up next</h3>
+        {court.upNext.length > 0 ? (
+          <ol className="text-zinc-700 dark:text-zinc-300">
+            {court.upNext.map((player, index) => (
+              <li key={player.entryId} className="flex justify-between gap-2 py-0.5">
+                <span className="truncate">
+                  {index + 1}. {player.name}
+                </span>
+                <span className="shrink-0 text-sm tabular-nums text-zinc-500">{formatHeight(player.heightIn) ?? ""}</span>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="text-zinc-500">Nobody waiting. The losers run it back.</p>
+        )}
+        {court.upNext.length > 0 && court.upNext.length < court.teamSize ? (
+          <p className="text-sm text-zinc-500">
+            {court.teamSize - court.upNext.length} from the losing team fill in at random.
+          </p>
+        ) : null}
+      </div>
+
+      <GameHistory history={court.history} highlight={none} />
+    </section>
+  );
+}

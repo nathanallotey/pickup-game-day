@@ -17,6 +17,9 @@ function player(n: number, extra: Partial<RosterRow> = {}): RosterRow {
     entryLastName: null,
     heightIn: 70 + n,
     weightLb: 170 + n,
+    courtState: "waiting",
+    queueKey: null,
+    queueTiebreak: 0,
     ...extra,
   };
 }
@@ -110,5 +113,68 @@ describe("helpers", () => {
     expect(mapsUrl("M.D. Anderson YMCA", "705 Cavalcade St, Houston, TX 77009")).toBe(
       "https://www.google.com/maps/search/?api=1&query=M.D.%20Anderson%20YMCA%2C%20705%20Cavalcade%20St%2C%20Houston%2C%20TX%2077009",
     );
+  });
+});
+
+describe("court view", () => {
+  it("before 10 are in: no teams yet", () => {
+    const { court } = buildGameDayState(input(twelve().slice(0, 9))).gameDay;
+    expect(court.phase).toBe("before");
+    expect(court.current).toBeNull();
+  });
+
+  it("once 10 are in: tentative Team A and Team B with heights, and the waiting list is Up Next", () => {
+    const { court } = buildGameDayState(input(twelve())).gameDay;
+    expect(court.current).toMatchObject({ number: 1, tentative: true, mode: "height" });
+    expect(court.current?.teamA).toHaveLength(5);
+    expect(court.current?.teamB).toHaveLength(5);
+    expect(court.current?.teamA[0]).toMatchObject({ name: "First10 L.", heightIn: 80 }); // tallest picks first
+    expect(court.upNext.map((p) => p.name)).toEqual(["First11 L.", "First12 L."]);
+  });
+
+  it("during play: the current game, Up Next from the court line, and history newest first", () => {
+    const rows = twelve().map((row) => {
+      const n = Number(row.entryId.slice(1));
+      // Game 2 on court: 1–5 (A, winners) vs 11, 12, 6, 7, 8 (B). 9 and 10 lost and went to the back.
+      const onCourt = [1, 2, 3, 4, 5, 11, 12, 6, 7, 8].includes(n);
+      return {
+        ...row,
+        courtState: onCourt ? ("on_court" as const) : ("waiting" as const),
+        queueKey: n === 9 || n === 10 ? at(200) : null,
+        queueTiebreak: n === 10 ? 0 : 1,
+      };
+    });
+    const games = [
+      { id: "g1", number: 1, status: "done" as const, winner: "A" as const, teamSize: 5 },
+      { id: "g2", number: 2, status: "playing" as const, winner: null, teamSize: 5 },
+    ];
+    const gamePlayers = [
+      ...[1, 2, 3, 4, 5].map((n) => ({ gameId: "g1", entryId: `e${n}`, team: "A" as const })),
+      ...[6, 7, 8, 9, 10].map((n) => ({ gameId: "g1", entryId: `e${n}`, team: "B" as const })),
+      ...[1, 2, 3, 4, 5].map((n) => ({ gameId: "g2", entryId: `e${n}`, team: "A" as const })),
+      ...[11, 12, 6, 7, 8].map((n) => ({ gameId: "g2", entryId: `e${n}`, team: "B" as const })),
+    ];
+    const { court } = buildGameDayState({ ...input(rows), games, gamePlayers }).gameDay;
+    expect(court.phase).toBe("playing");
+    expect(court.current).toMatchObject({ number: 2, tentative: false });
+    expect(court.current?.teamB.map((p) => p.entryId)).toEqual(["e11", "e12", "e6", "e7", "e8"]);
+    expect(court.upNext.map((p) => p.entryId)).toEqual(["e10", "e9"]); // random tiebreak order
+    expect(court.history).toEqual([expect.objectContaining({ number: 1, winner: "A" })]);
+  });
+
+  it("someone who dropped mid-session disappears from the court but stays in history", () => {
+    const rows = twelve().map((row) => (row.entryId === "e1" ? { ...row, response: "no" as const } : row));
+    const games = [
+      { id: "g1", number: 1, status: "done" as const, winner: "B" as const, teamSize: 5 },
+      { id: "g2", number: 2, status: "playing" as const, winner: null, teamSize: 5 },
+    ];
+    const gamePlayers = [
+      { gameId: "g1", entryId: "e1", team: "A" as const },
+      { gameId: "g2", entryId: "e1", team: "A" as const },
+      { gameId: "g2", entryId: "e2", team: "A" as const },
+    ];
+    const { court } = buildGameDayState({ ...input(rows), games, gamePlayers }).gameDay;
+    expect(court.current?.teamA.map((p) => p.entryId)).toEqual(["e2"]);
+    expect(court.history[0].teamA.map((p) => p.entryId)).toEqual(["e1"]);
   });
 });

@@ -1,11 +1,11 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { appSettings, gameDays, lineEntries, locations, players } from "@/lib/db/schema";
+import { appSettings, gameDays, gamePlayers, games, lineEntries, locations, players } from "@/lib/db/schema";
 import { ROSTER_SIZE } from "@/lib/line/constants";
 import { normalizeGameDayCode } from "@/lib/services/game-day";
 import { getPlayerSummary } from "@/lib/services/players";
-import { buildGameDayState, type GameDayState, type RosterRow } from "./public-state";
+import { buildGameDayState, type GameDayState, type GamePlayerRow, type GameRow, type RosterRow } from "./public-state";
 
 /** Load the public state for a game day, plus where the viewer stands. Null if no such game day. */
 export async function loadGameDayState(code: string, viewerPlayerId: string | null): Promise<GameDayState | null> {
@@ -41,10 +41,24 @@ export async function loadGameDayState(code: string, viewerPlayerId: string | nu
       entryLastName: lineEntries.lastName,
       heightIn: players.heightIn,
       weightLb: players.weightLb,
+      courtState: lineEntries.courtState,
+      queueKey: lineEntries.queueKey,
+      queueTiebreak: lineEntries.queueTiebreak,
     })
     .from(lineEntries)
     .leftJoin(players, eq(players.id, lineEntries.playerId))
     .where(eq(lineEntries.gameDayId, found.gameDay.id));
+
+  const dayGames: GameRow[] = await db()
+    .select({ id: games.id, number: games.number, status: games.status, winner: games.winner, teamSize: games.teamSize })
+    .from(games)
+    .where(eq(games.gameDayId, found.gameDay.id));
+  const dayGamePlayers: GamePlayerRow[] = dayGames.length
+    ? await db()
+        .select({ gameId: gamePlayers.gameId, entryId: gamePlayers.lineEntryId, team: gamePlayers.team })
+        .from(gamePlayers)
+        .where(inArray(gamePlayers.gameId, dayGames.map((game) => game.id)))
+    : [];
 
   const [settings] = await db().select({ rosterSize: appSettings.rosterSize }).from(appSettings).limit(1);
   const viewer = viewerPlayerId ? await getPlayerSummary(viewerPlayerId) : null;
@@ -53,6 +67,8 @@ export async function loadGameDayState(code: string, viewerPlayerId: string | nu
     gameDay: found.gameDay,
     location: found.location,
     rows,
+    games: dayGames,
+    gamePlayers: dayGamePlayers,
     rosterSize: settings?.rosterSize ?? ROSTER_SIZE,
     viewer,
     now: new Date(),

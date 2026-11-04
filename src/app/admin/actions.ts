@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getAdminSession } from "@/lib/auth";
 import { loadAdminGameDay, type AdminGameDay } from "@/lib/game-day/admin-load";
 import { removeFromLine, restoreToLine, type AdminLineServiceError } from "@/lib/services/admin-line";
+import { recordWinner, type RecordWinnerError } from "@/lib/services/court";
 import { setPlayersCanCreateGames } from "@/lib/services/settings";
 
 export type LineActionResult = { ok: true; gameDay: AdminGameDay } | { ok: false; error: string; gameDay?: AdminGameDay };
@@ -39,6 +40,30 @@ export async function removeEntryAction(code: string, entryId: string): Promise<
 /** Undo a mistaken No: back to their original spot. */
 export async function restoreEntryAction(code: string, entryId: string): Promise<LineActionResult> {
   return lineAction({ code, entryId }, restoreToLine);
+}
+
+const winnerErrors: Record<RecordWinnerError, string> = {
+  game_day_not_found: "We couldn't find that game day.",
+  not_confirmed: "Teams start once 10 are in.",
+  stale: "That game was already recorded. Here's the latest.",
+  game_day_closed: "This game day is over or was canceled.",
+};
+
+const winnerSchema = z.object({
+  code: z.string().trim().min(10).max(40),
+  gameNumber: z.number().int().min(1).max(999),
+  winner: z.enum(["A", "B"]),
+});
+
+/** Who won? Winners stay on; the next 5 come up; other losers go to the end of the line. */
+export async function recordWinnerAction(code: string, gameNumber: number, winner: "A" | "B"): Promise<LineActionResult> {
+  if (!(await getAdminSession())) return notAdmin;
+  const input = winnerSchema.parse({ code, gameNumber, winner });
+  const result = await recordWinner({ ...input, now: new Date(), rng: Math.random });
+  const gameDay = (await loadAdminGameDay(input.code)) ?? undefined;
+  if (!result.ok) return { ok: false, error: winnerErrors[result.error], gameDay };
+  if (!gameDay) return { ok: false, error: winnerErrors.game_day_not_found };
+  return { ok: true, gameDay };
 }
 
 export async function setPlayersCanCreateGamesAction(enabled: boolean): Promise<{ ok: boolean; enabled: boolean; error?: string }> {

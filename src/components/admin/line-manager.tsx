@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { removeEntryAction, restoreEntryAction, type LineActionResult } from "@/app/admin/actions";
 import type { AdminEntry } from "@/lib/game-day/admin-view";
 import type { AdminGameDay } from "@/lib/game-day/admin-load";
+import { WhoWon } from "./who-won";
 
 export function LineManager({ initial }: { initial: AdminGameDay }) {
   const [gameDay, setGameDay] = useState(initial);
@@ -87,6 +88,18 @@ export function LineManager({ initial }: { initial: AdminGameDay }) {
 
   return (
     <div className="flex flex-col gap-5">
+      <WhoWon
+        gameDay={gameDay}
+        onResult={(result) => {
+          if (result.gameDay) setGameDay(result.gameDay);
+          const finished = result.ok ? result.gameDay.court.history[0] : undefined;
+          setMessage(
+            result.ok
+              ? { tone: "info", text: finished ? `Game ${finished.number}: Team ${finished.winner} won. Game ${finished.number + 1} is on.` : "Saved." }
+              : { tone: "error", text: result.error },
+          );
+        }}
+      />
       <p className={`rounded-2xl p-3 font-semibold ${line.isConfirmed ? "bg-emerald-600 text-white" : "bg-zinc-100 dark:bg-zinc-800"}`}>
         {Math.min(line.count, line.rosterSize)} of {line.rosterSize} · {line.isConfirmed ? "Confirmed" : `Need ${line.rosterSize - line.count} more`}
       </p>

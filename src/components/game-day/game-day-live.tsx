@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import { forgetThisDevice, removePlusOne, setResponse, type ActionResult } from "@/app/g/[code]/actions";
 import type { GameDayState, Viewer } from "@/lib/game-day/public-state";
 import { formatGameDate, formatGameTime, formatShortDayTime } from "@/lib/time";
+import { CourtView } from "./court-view";
 import { GuestSheet } from "./guest-sheet";
 import { RosterList } from "./roster-list";
 import { SignUpSheet, type SignUpMode } from "./sign-up-sheet";
@@ -103,6 +104,10 @@ export function GameDayLive({ initialState }: { initialState: GameDayState }) {
           onNotMe={() => startTransition(async () => void handle(await forgetThisDevice(gameDay.code)))}
         />
 
+        <CourtView court={gameDay.court} highlight={highlight} />
+
+        {gameDay.court.phase === "before" ? (
+        <>
         <section className="flex flex-col gap-2" aria-labelledby="in-heading">
           <h2 id="in-heading" className="px-1 text-lg font-bold">
             {gameDay.isConfirmed ? `Confirmed ${gameDay.rosterSize}` : `In (${gameDay.count} of ${gameDay.rosterSize})`}
@@ -123,6 +128,8 @@ export function GameDayLive({ initialState }: { initialState: GameDayState }) {
             <p className="px-1 text-sm text-zinc-500">If someone in the first {gameDay.rosterSize} drops, the next person moves up.</p>
           ) : null}
         </section>
+        </>
+        ) : null}
       </div>
 
       <div className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/95">
