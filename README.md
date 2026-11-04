@@ -44,3 +44,7 @@ To try the page with sample data on real Supabase, paste `scripts/dev-seed.sql` 
 
 - `npm run dev` / `npm run build` / `npm start`
 - `npm run lint` · `npm run typecheck` · `npm test`
+
+## License
+
+GNU General Public License v3.0. See `LICENSE`.
