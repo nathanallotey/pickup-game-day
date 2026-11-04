@@ -6,7 +6,7 @@
  * line, in arrival order: `queue_key` is set to the arrival time at check-in
  * and moved to the back when a loser is sent back.
  */
-import { seededRng } from "./random";
+import { seededRng, shuffle } from "./random";
 import { rotate, type Rotation } from "./rotation";
 import { makeFirstTeams, type FirstTeams, type TeamPlayer } from "./teams";
 import type { Rng } from "./types";
@@ -58,14 +58,20 @@ export function courtQueue(entries: readonly CourtEntry[]): string[] {
 }
 
 export type NextGamePlan = Rotation & {
-  /** Waiting players added to the winners because a winner left mid-session. */
+  /** Waiting players added to the winners because a winner left (or games grew from 4 to 5 a side). */
   winnersTopUp: string[];
+  /**
+   * Winners who sit out because games shrank (5 to 4 a side). Picked at
+   * random; they go to the FRONT of the line (they won). Included at the start of `queueAfter`.
+   */
+  winnersBenched: string[];
 };
 
 /**
  * After an admin taps the winner: winners stay on; the next `teamSize` from
- * the line play them (Phase 3 `rotate`). If a winner has left, the front of
- * the line fills their spot first.
+ * the line play them (Phase 3 `rotate`). If a winner has left (or the next
+ * game is bigger), the front of the line fills their spot first. If the next
+ * game is smaller, random winners sit out at the front of the line.
  */
 export function planNextGame({
   winners,
@@ -80,14 +86,22 @@ export function planNextGame({
   teamSize: number;
   rng: Rng;
 }): NextGamePlan {
-  const missing = Math.max(0, teamSize - winners.length);
+  let staying = [...winners];
+  let winnersBenched: string[] = [];
+  if (staying.length > teamSize) {
+    const shuffled = shuffle(staying, rng);
+    const benched = new Set(shuffled.slice(teamSize));
+    staying = staying.filter((id) => !benched.has(id)); // keep their original order
+    winnersBenched = shuffled.slice(teamSize);
+  }
+  const missing = Math.max(0, teamSize - staying.length);
   const winnersTopUp = queue.slice(0, missing);
   const rotation = rotate({
-    winners: [...winners, ...winnersTopUp],
+    winners: [...staying, ...winnersTopUp],
     losers,
     queue: queue.slice(missing),
     teamSize,
     rng,
   });
-  return { ...rotation, winnersTopUp };
+  return { ...rotation, queueAfter: [...winnersBenched, ...rotation.queueAfter], winnersTopUp, winnersBenched };
 }

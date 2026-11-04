@@ -2,7 +2,7 @@ import "server-only";
 import { eq, sql } from "drizzle-orm";
 import { db, type Tx } from "@/lib/db/client";
 import { appSettings, gameDays, lineEntries } from "@/lib/db/schema";
-import { ROSTER_SIZE } from "@/lib/line/constants";
+import { REDUCED_ROSTER_MIN, ROSTER_SIZE } from "@/lib/line/constants";
 import { diffLine, type LineChange } from "@/lib/line/rsvp";
 import type { LineEntry } from "@/lib/line/types";
 
@@ -32,6 +32,15 @@ export async function withLockedGameDay<T>(
     if (!gameDay) return null;
     return fn(tx, gameDay);
   });
+}
+
+/** Roster size (10) and the 4-on-4 minimum (8) from settings. */
+export async function sizeRules(tx: Tx): Promise<{ rosterSize: number; reducedRosterMin: number }> {
+  const [settings] = await tx
+    .select({ rosterSize: appSettings.rosterSize, reducedRosterMin: appSettings.reducedRosterMin })
+    .from(appSettings)
+    .limit(1);
+  return { rosterSize: settings?.rosterSize ?? ROSTER_SIZE, reducedRosterMin: settings?.reducedRosterMin ?? REDUCED_ROSTER_MIN };
 }
 
 export async function rosterSize(tx: Tx): Promise<number> {

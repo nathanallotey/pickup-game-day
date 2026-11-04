@@ -109,6 +109,23 @@ describe("planning the next game", () => {
     expect(plan.pulledBackLosers).toHaveLength(3);
   });
 
+  it("4 on 4 → 5 on 5 when more arrive: winners take one more from the line", () => {
+    const plan = planNextGame({ winners: winners.slice(0, 4), losers: losers.slice(0, 4), queue: ["q1", "q2", "q3", "q4", "q5", "q6"], teamSize: 5, rng: seededRng(1) });
+    expect(plan.stayOn).toHaveLength(5);
+    expect(plan.winnersTopUp).toEqual(["q1"]);
+    expect(plan.challengers).toEqual(["q2", "q3", "q4", "q5", "q6"]);
+    expect(plan.winnersBenched).toEqual([]);
+  });
+
+  it("5 on 5 → 4 on 4 when people leave: a random winner sits out at the front of the line", () => {
+    const plan = planNextGame({ winners, losers: losers.slice(0, 4), queue: [], teamSize: 4, rng: seededRng(3) });
+    expect(plan.stayOn).toHaveLength(4);
+    expect(plan.winnersBenched).toHaveLength(1);
+    expectSameMembers([...plan.stayOn, ...plan.winnersBenched], winners);
+    expect(plan.queueAfter[0]).toBe(plan.winnersBenched[0]);
+    expectSameMembers(plan.challengers, losers.slice(0, 4));
+  });
+
   it("a full day: three games in a row keep everyone in exactly one place", () => {
     let teamW = ["a1", "a2", "a3", "a4", "a5"];
     let teamL = ["b1", "b2", "b3", "b4", "b5"];

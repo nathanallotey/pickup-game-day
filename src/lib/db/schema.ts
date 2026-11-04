@@ -98,6 +98,8 @@ export const gameDays = pgTable("game_days", {
   isConfirmed: boolean("is_confirmed").notNull().default(false),
   confirmedEmailSentAt: tstz("confirmed_email_sent_at"),
   teamMode: teamMode("team_mode"),
+  /** Admin chose "Run 4 on 4": used when only 8 or 9 are here. */
+  allowFourOnFour: boolean("allow_four_on_four").notNull().default(false),
   version: integer("version").notNull().default(0),
   createdByAdminId: uuid("created_by_admin_id").references(() => admins.id, { onDelete: "set null" }),
   createdByPlayerId: uuid("created_by_player_id").references(() => players.id, { onDelete: "set null" }),

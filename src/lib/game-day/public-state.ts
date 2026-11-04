@@ -4,8 +4,9 @@
  * birth dates can't leak even by accident. Shared by the server and client.
  */
 import { arrivalOrder, canCheckIn, checkInWindow, gameOneFromArrivals } from "@/lib/line/arrival";
-import { FULL_TEAM_SIZE, ROSTER_SIZE } from "@/lib/line/constants";
+import { FULL_TEAM_SIZE, REDUCED_ROSTER_MIN, ROSTER_SIZE } from "@/lib/line/constants";
 import { courtQueue, tentativeTeams } from "@/lib/line/court";
+import { canOfferFourOnFour, nextTeamSize } from "@/lib/line/game-size";
 import { canSayYes } from "@/lib/line/cutoff";
 import { splitLine, type LineSplit, type RankedEntry } from "@/lib/line/order";
 
@@ -66,7 +67,14 @@ export type PublicCourt = {
   restOfLine: PublicTeamPlayer[];
   /** Finished games, newest first. */
   history: PublicGame[];
+  /** Players per side in the next game (or game 1): 5, or 4 for 4 on 4. */
   teamSize: number;
+  /** Players per side in the game on court now (null before games start). */
+  currentTeamSize: number | null;
+  /** Admin turned on "Run 4 on 4" for this game day. */
+  allowFourOnFour: boolean;
+  /** 8 or 9 are here: admins may choose 4 on 4. */
+  canOfferFourOnFour: boolean;
 };
 
 export type PublicRosterEntry = {
@@ -154,12 +162,14 @@ export type BuildInput = {
     rsvpClosesAt: Date;
     status: PublicGameDay["status"];
     version: number;
+    allowFourOnFour?: boolean;
   };
   location: { name: string; address: string };
   rows: readonly RosterRow[];
   games?: readonly GameRow[];
   gamePlayers?: readonly GamePlayerRow[];
   rosterSize?: number;
+  reducedRosterMin?: number;
   viewer: { id: string; firstName: string; lastName: string } | null;
   now: Date;
 };
@@ -171,6 +181,7 @@ export function buildGameDayState({
   games = [],
   gamePlayers = [],
   rosterSize = ROSTER_SIZE,
+  reducedRosterMin = REDUCED_ROSTER_MIN,
   viewer,
   now,
 }: BuildInput): GameDayState {
@@ -213,7 +224,18 @@ export function buildGameDayState({
     isConfirmed: split.isConfirmed,
     inLine: split.inLine.map(toPublic),
     waiting: split.waiting.map(toPublic),
-    court: buildCourt({ gameDayId: gameDay.id, startsAt: gameDay.startsAt, now, rows, byId, split, games, gamePlayers, rosterSize }),
+    court: buildCourt({
+      gameDayId: gameDay.id,
+      startsAt: gameDay.startsAt,
+      now,
+      rows,
+      byId,
+      split,
+      games,
+      gamePlayers,
+      rules: { rosterSize, reducedRosterMin },
+      allowFourOnFour: gameDay.allowFourOnFour ?? false,
+    }),
     version: gameDay.version,
   };
 
@@ -232,7 +254,8 @@ function buildCourt({
   split,
   games,
   gamePlayers,
-  rosterSize,
+  rules,
+  allowFourOnFour,
 }: {
   gameDayId: string;
   startsAt: Date;
@@ -242,7 +265,8 @@ function buildCourt({
   split: LineSplit;
   games: readonly GameRow[];
   gamePlayers: readonly GamePlayerRow[];
-  rosterSize: number;
+  rules: { rosterSize: number; reducedRosterMin: number };
+  allowFourOnFour: boolean;
 }): PublicCourt {
   const onLine = new Set(split.ranked.map((entry) => entry.id));
   const isHere = (row: RosterRow) => onLine.has(row.entryId) && row.attendance === "present";
@@ -277,7 +301,12 @@ function buildCourt({
     .filter((game) => game.status === "done")
     .sort((a, b) => b.number - a.number)
     .map((game) => ({ number: game.number, teamA: side(game, "A", false), teamB: side(game, "B", false), winner: game.winner }));
-  const common = { checkIn, here, history };
+  const sizes = {
+    allowFourOnFour,
+    canOfferFourOnFour: canOfferFourOnFour(here.length, rules),
+  };
+  const common = { checkIn, here, history, ...sizes };
+  const sizeFromHere = nextTeamSize(here.length, allowFourOnFour, rules);
 
   const playing = games.find((game) => game.status === "playing");
   if (playing) {
@@ -306,9 +335,10 @@ function buildCourt({
         tentative: false,
         mode: null,
       },
-      upNext: queue.slice(0, playing.teamSize),
-      restOfLine: queue.slice(playing.teamSize),
-      teamSize: playing.teamSize,
+      upNext: queue.slice(0, sizeFromHere ?? playing.teamSize),
+      restOfLine: queue.slice(sizeFromHere ?? playing.teamSize),
+      teamSize: sizeFromHere ?? playing.teamSize,
+      currentTeamSize: playing.teamSize,
     };
   }
 
@@ -317,9 +347,10 @@ function buildCourt({
 
   // Game day: once people start checking in (or the window opens), game 1 is the first 10 here.
   if (checkIn.open || arrivals.length > 0) {
-    const gameOne = gameOneFromArrivals(arrivals, rosterSize);
+    const gameOneSize = sizeFromHere ?? teamSize;
+    const gameOne = sizeFromHere === null ? null : gameOneFromArrivals(arrivals, gameOneSize * 2);
     if (!gameOne) {
-      return { ...common, phase: "before", source: "arrivals", current: null, upNext: [], restOfLine: [], teamSize };
+      return { ...common, phase: "before", source: "arrivals", current: null, upNext: [], restOfLine: [], teamSize: gameOneSize, currentTeamSize: null };
     }
     // Same seeded draw the admin's first Who Won? tap saves as game 1.
     const teams = tentativeTeams(gameDayId, heights(gameOne.players));
@@ -329,16 +360,17 @@ function buildCourt({
       phase: "before",
       source: "arrivals",
       current: { number: 1, teamA: players(teams.teamA), teamB: players(teams.teamB), winner: null, tentative: true, mode: teams.mode },
-      upNext: waiting.slice(0, teamSize),
-      restOfLine: waiting.slice(teamSize),
-      teamSize,
+      upNext: waiting.slice(0, gameOneSize),
+      restOfLine: waiting.slice(gameOneSize),
+      teamSize: gameOneSize,
+      currentTeamSize: null,
     };
   }
 
   // Before game day: a preview from the RSVP line once 10 are in.
   const waiting = players(split.waiting.map((entry) => entry.id));
   if (!split.isConfirmed) {
-    return { ...common, phase: "before", source: "rsvp", current: null, upNext: waiting.slice(0, teamSize), restOfLine: waiting.slice(teamSize), teamSize };
+    return { ...common, phase: "before", source: "rsvp", current: null, upNext: waiting.slice(0, teamSize), restOfLine: waiting.slice(teamSize), teamSize, currentTeamSize: null };
   }
   const teams = tentativeTeams(gameDayId, heights(split.inLine.map((entry) => entry.id)));
   return {
@@ -349,6 +381,7 @@ function buildCourt({
     upNext: waiting.slice(0, teamSize),
     restOfLine: waiting.slice(teamSize),
     teamSize,
+    currentTeamSize: null,
   };
 }
 

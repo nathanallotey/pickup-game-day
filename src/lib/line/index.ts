@@ -9,3 +9,4 @@ export type * from "./types";
 export * from "./admin";
 export * from "./court";
 export * from "./arrival";
+export * from "./game-size";

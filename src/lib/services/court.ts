@@ -2,12 +2,13 @@ import "server-only";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Tx } from "@/lib/db/client";
 import { gameDays, gamePlayers, games, lineEntries, players, type UndoSnapshot } from "@/lib/db/schema";
-import { FULL_TEAM_SIZE } from "@/lib/line/constants";
+
 import { arrivalOrder, gameOneFromArrivals } from "@/lib/line/arrival";
 import { courtQueue, planNextGame, tentativeTeams } from "@/lib/line/court";
+import { nextTeamSize } from "@/lib/line/game-size";
 import { splitLine } from "@/lib/line/order";
 import type { Result, Rng } from "@/lib/line/types";
-import { loadLine, rosterSize, withLockedGameDay } from "./game-day";
+import { loadLine, sizeRules, withLockedGameDay } from "./game-day";
 
 export type RecordWinnerError = "game_day_not_found" | "not_enough_here" | "stale" | "game_day_closed";
 
@@ -35,8 +36,8 @@ export async function recordWinner(input: {
     if (gameDay.status === "canceled" || gameDay.status === "finished") return { ok: false, error: "game_day_closed" };
 
     const line = await loadLine(tx, gameDay.id);
-    const roster10 = await rosterSize(tx);
-    const split = splitLine(line.entries, roster10);
+    const rules = await sizeRules(tx);
+    const split = splitLine(line.entries, rules.rosterSize);
     const onLine = new Set(split.ranked.map((entry) => entry.id));
     // Only people who are here play: on the line, checked in / marked present.
     const here = new Set(line.rows.filter((row) => onLine.has(row.id) && row.attendance === "present").map((row) => row.id));
@@ -47,15 +48,19 @@ export async function recordWinner(input: {
     let losers: string[];
     let queue: string[];
     let finishedNumber: number;
-    let teamSize = FULL_TEAM_SIZE;
+    // 5 on 5 with 10+ here; 4 on 4 with 8 or 9 if an admin allowed it.
+    const sizeFromHere = nextTeamSize(here.size, gameDay.allowFourOnFour, rules);
+    let teamSize: number;
 
     if (!current) {
       // First result of the day: save game 1 as the teams everyone saw: the first 10 to arrive.
       if (dayGames.length > 0) return { ok: false, error: "stale" };
       if (input.gameNumber !== 1) return { ok: false, error: "stale" };
+      if (sizeFromHere === null) return { ok: false, error: "not_enough_here" };
+      teamSize = sizeFromHere;
       const gameOne = gameOneFromArrivals(
         arrivalOrder(line.rows.map((row) => ({ id: row.id, onLine: onLine.has(row.id), present: here.has(row.id), arrivedAt: row.arrivedAt }))),
-        roster10,
+        teamSize * 2,
       );
       if (!gameOne) return { ok: false, error: "not_enough_here" };
 
@@ -91,7 +96,8 @@ export async function recordWinner(input: {
       finishedNumber = 1;
     } else {
       if (current.number !== input.gameNumber) return { ok: false, error: "stale" };
-      teamSize = current.teamSize;
+      // If people left and there's no longer enough for any size, keep the current size (losers fill in).
+      teamSize = sizeFromHere ?? current.teamSize;
       const roster = await tx.select().from(gamePlayers).where(eq(gamePlayers.gameId, current.id));
       // Anyone who dropped out or was marked a no-show mid-session no longer counts on either side.
       winners = roster.filter((p) => p.team === input.winner && here.has(p.lineEntryId)).map((p) => p.lineEntryId);
@@ -116,10 +122,10 @@ export async function recordWinner(input: {
 
     const plan = planNextGame({ winners, losers, queue, teamSize, rng: input.rng });
 
-    // Remember where the losers we're about to send back were, so Undo can restore it exactly.
+    // Remember where everyone we're about to move in the line was, so Undo can restore it exactly.
     const rowsById = new Map(line.rows.map((row) => [row.id, row]));
     const undoSnapshot: UndoSnapshot = {
-      queue: plan.losersToBack.map((entryId) => {
+      queue: [...plan.losersToBack, ...plan.winnersBenched].map((entryId) => {
         const row = rowsById.get(entryId);
         return { entryId, queueKey: row?.queueKey?.toISOString() ?? null, queueTiebreak: row?.queueTiebreak ?? 0 };
       }),
@@ -150,6 +156,13 @@ export async function recordWinner(input: {
     if (onCourt.length > 0) {
       await tx.update(lineEntries).set({ courtState: "on_court" }).where(inArray(lineEntries.id, onCourt));
     }
+    // A winner benched because games shrank (5 → 4 a side) goes to the very front of the line.
+    for (const [index, entryId] of plan.winnersBenched.entries()) {
+      await tx
+        .update(lineEntries)
+        .set({ queueKey: new Date(index), queueTiebreak: index })
+        .where(eq(lineEntries.id, entryId));
+    }
     // Losers not pulled back in go to the end of the line, in the random order rotate() chose.
     for (const [index, entryId] of plan.losersToBack.entries()) {
       await tx
@@ -163,6 +176,18 @@ export async function recordWinner(input: {
       .set({ version: sql`${gameDays.version} + 1` })
       .where(eq(gameDays.id, gameDay.id));
     return { ok: true, value: { finishedGame: finishedNumber, nextGame: finishedNumber + 1 } };
+  });
+  return result ?? { ok: false, error: "game_day_not_found" };
+}
+
+/** Admin turns "Run 4 on 4" on or off for a game day. Takes effect from the next game. */
+export async function setFourOnFour(input: { code: string; enabled: boolean }): Promise<Result<null, "game_day_not_found">> {
+  const result = await withLockedGameDay(input.code, async (tx, gameDay) => {
+    await tx
+      .update(gameDays)
+      .set({ allowFourOnFour: input.enabled, version: sql`${gameDays.version} + 1` })
+      .where(eq(gameDays.id, gameDay.id));
+    return { ok: true as const, value: null };
   });
   return result ?? { ok: false, error: "game_day_not_found" };
 }

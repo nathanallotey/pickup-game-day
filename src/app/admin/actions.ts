@@ -5,7 +5,7 @@ import { getAdminSession } from "@/lib/auth";
 import { loadAdminGameDay, type AdminGameDay } from "@/lib/game-day/admin-load";
 import { removeFromLine, restoreToLine, type AdminLineServiceError } from "@/lib/services/admin-line";
 import { addWalkIn, setAttendance, type ArrivalError } from "@/lib/services/arrival";
-import { recordWinner, undoLastResult, type RecordWinnerError, type UndoError } from "@/lib/services/court";
+import { recordWinner, setFourOnFour, undoLastResult, type RecordWinnerError, type UndoError } from "@/lib/services/court";
 import { setPlayersCanCreateGames } from "@/lib/services/settings";
 
 export type LineActionResult = { ok: true; gameDay: AdminGameDay } | { ok: false; error: string; gameDay?: AdminGameDay };
@@ -132,6 +132,16 @@ export async function addWalkInAction(code: string, who: unknown): Promise<LineA
   const gameDay = (await loadAdminGameDay(parsed.data.code)) ?? undefined;
   if (!result.ok) return { ok: false, error: arrivalErrors[result.error], gameDay };
   if (!gameDay) return { ok: false, error: arrivalErrors.game_day_not_found };
+  return { ok: true, gameDay };
+}
+
+/** "Run 4 on 4" when only 8 or 9 are here. With 10+ here games are 5 on 5 regardless. */
+export async function setFourOnFourAction(code: string, enabled: boolean): Promise<LineActionResult> {
+  if (!(await getAdminSession())) return notAdmin;
+  const input = z.object({ code: z.string().trim().min(10).max(40), enabled: z.boolean() }).parse({ code, enabled });
+  const result = await setFourOnFour(input);
+  const gameDay = (await loadAdminGameDay(input.code)) ?? undefined;
+  if (!result.ok || !gameDay) return { ok: false, error: "We couldn't find that game day.", gameDay };
   return { ok: true, gameDay };
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { recordWinnerAction, undoResultAction, type LineActionResult } from "@/app/admin/actions";
+import { recordWinnerAction, setFourOnFourAction, undoResultAction, type LineActionResult } from "@/app/admin/actions";
 import { GameHistory, Matchup } from "@/components/game-day/court-view";
 import { formatHeight } from "@/components/game-day/format";
 import type { AdminGameDay } from "@/lib/game-day/admin-load";
@@ -21,10 +21,35 @@ export function WhoWon({ gameDay, onResult, onUndo }: WhoWonProps) {
   const [pending, startTransition] = useTransition();
   const { court } = gameDay;
   const game = court.current;
+  const hereCount = court.here.length;
+
+  const fourOnFourControl =
+    court.canOfferFourOnFour || court.allowFourOnFour ? (
+      <div className="flex flex-col gap-2 rounded-2xl bg-zinc-100 p-3 dark:bg-zinc-800">
+        <p className="text-sm">
+          {court.allowFourOnFour
+            ? hereCount >= gameDay.line.rosterSize
+              ? `4 on 4 is allowed, but ${hereCount} are here, so games are 5 on 5.`
+              : `Running 4 on 4 with ${hereCount} here. Games go back to 5 on 5 once ${gameDay.line.rosterSize} are here.`
+            : `${hereCount} here. Run 4 on 4 until ${gameDay.line.rosterSize} are here?`}
+        </p>
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => startTransition(async () => onResult(await setFourOnFourAction(gameDay.code, !court.allowFourOnFour)))}
+          className={`h-12 rounded-2xl font-semibold disabled:opacity-60 ${
+            court.allowFourOnFour ? "border-2 border-zinc-300 dark:border-zinc-600" : "bg-orange-600 text-white"
+          }`}
+        >
+          {court.allowFourOnFour ? "Stop 4 on 4" : "Run 4 on 4"}
+        </button>
+      </div>
+    ) : null;
 
   if (!game) {
     return (
-      <section className="rounded-3xl border border-dashed border-zinc-300 p-4 text-zinc-600 dark:border-zinc-700 dark:text-zinc-400">
+      <section className="flex flex-col gap-3 rounded-3xl border border-dashed border-zinc-300 p-4 text-zinc-600 dark:border-zinc-700 dark:text-zinc-400">
+        {fourOnFourControl}
         {court.source === "arrivals"
           ? `Game 1 is the first ${gameDay.line.rosterSize} to check in: ${court.here.length} here so far. Teams and Who Won? appear at ${gameDay.line.rosterSize}.`
           : `Teams and the Who Won? button appear once ${gameDay.line.rosterSize} are in.`}
@@ -54,6 +79,7 @@ export function WhoWon({ gameDay, onResult, onUndo }: WhoWonProps) {
       <div className="px-1">
         <h2 id="who-won-heading" className="text-xl font-bold">
           Game {game.number}: who won?
+          {(court.currentTeamSize ?? court.teamSize) === 4 ? <span className="ml-2 text-base font-semibold text-orange-600">4 on 4</span> : null}
         </h2>
         <p className="text-sm text-zinc-500">
           {!canRecord
@@ -64,6 +90,13 @@ export function WhoWon({ gameDay, onResult, onUndo }: WhoWonProps) {
         </p>
       </div>
       <Matchup game={game} highlight={none} />
+      {court.phase === "playing" && court.currentTeamSize !== null && court.teamSize !== court.currentTeamSize ? (
+        <p className="rounded-2xl bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950/50 dark:text-amber-100">
+          {hereCount} here now: the next game is {court.teamSize} on {court.teamSize}.
+          {court.teamSize < court.currentTeamSize ? " A random winner sits out at the front of the line." : " The winners add one player from the front of the line."}
+        </p>
+      ) : null}
+      {fourOnFourControl}
 
       {!canRecord ? null : confirming ? (
         <div className="flex flex-col gap-2 rounded-2xl bg-zinc-100 p-3 dark:bg-zinc-800" role="group" aria-label="Confirm winner">

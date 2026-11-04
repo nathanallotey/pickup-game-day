@@ -120,3 +120,66 @@ describe("Who won? and Undo, against the real schema", () => {
     expect(await court(code)).toEqual(game2);
   });
 });
+
+describe("4 on 4", () => {
+  const allow = (code: string, enabled: boolean) => services.setFourOnFour({ code, enabled });
+  const sizeOf = async (code: string) => {
+    const c = await court(code);
+    return { current: c.currentTeamSize, next: c.teamSize, a: c.current?.teamA.length ?? 0, b: c.current?.teamB.length ?? 0 };
+  };
+
+  it("with 9 here: no game until an admin runs 4 on 4, then game 1 is the first 8", async () => {
+    const code = "20261206-MDYMCA";
+    await seedGameDay(database.db, code, 12, 9);
+    expect(await record(code, 1, "A")).toEqual({ ok: false, error: "not_enough_here" });
+    expect((await court(code)).canOfferFourOnFour).toBe(true);
+
+    await allow(code, true);
+    const before = await court(code);
+    expect(before.current?.teamA).toHaveLength(4);
+    expect(before.upNext.map((p) => p.name)).toEqual(["P9 T."]);
+
+    expect((await record(code, 1, "B")).ok).toBe(true);
+    expect(await sizeOf(code)).toEqual({ current: 4, next: 4, a: 4, b: 4 });
+  });
+
+  it("goes back to 5 on 5 when the 10th arrives: winners add one from the front of the line", async () => {
+    const code = "20261207-MDYMCA";
+    await seedGameDay(database.db, code, 12, 9);
+    await allow(code, true);
+    await record(code, 1, "A"); // game 2 is 4 on 4
+    await database.db.query(
+      `update line_entries set attendance = 'present', arrived_at = now(), queue_key = now()
+       where id = (select le.id from line_entries le join players p on p.id = le.player_id
+                   join game_days gd on gd.id = le.game_day_id where gd.code = $1 and p.first_name = 'P10')`,
+      [code],
+    );
+    expect((await court(code)).teamSize).toBe(5); // next game will be 5 on 5
+    await record(code, 2, "A");
+    expect(await sizeOf(code)).toEqual({ current: 5, next: 5, a: 5, b: 5 });
+  });
+
+  it("drops to 4 on 4 when people leave: a winner sits out at the front of the line, and Undo restores it", async () => {
+    const code = "20261208-MDYMCA";
+    await seedGameDay(database.db, code, 10);
+    await allow(code, true);
+    await record(code, 1, "A"); // game 2: 5 on 5, nobody waiting
+    const game2 = await court(code);
+    const rowsDuringGame2 = await lineRows(code);
+    // Someone on the losing side leaves: 9 here.
+    const leaver = game2.current!.teamB[0].entryId;
+    await database.db.query(`update line_entries set attendance = 'no_show' where id = $1`, [leaver]);
+
+    await record(code, 2, "A");
+    const game3 = await court(code);
+    expect(game3.currentTeamSize).toBe(4);
+    expect(game3.current?.teamA).toHaveLength(4);
+    expect(game3.current?.teamB).toHaveLength(4);
+    const benched = game3.upNext[0].entryId;
+    expect(game2.current!.teamA.map((p) => p.entryId)).toContain(benched); // a winner, first in line
+
+    expect((await services.undoLastResult({ code, finishedGame: 2 })).ok).toBe(true);
+    await database.db.query(`update line_entries set attendance = 'present' where id = $1`, [leaver]);
+    expect(await lineRows(code)).toEqual(rowsDuringGame2);
+  });
+});

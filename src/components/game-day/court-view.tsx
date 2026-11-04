@@ -89,6 +89,7 @@ export function GameHistory({ history, highlight }: { history: readonly PublicGa
 /** Teams (tentative or on court), Up Next, the rest of the line, and today's results. */
 export function CourtView({ court, highlight }: { court: PublicCourt; highlight: ReadonlySet<string> }) {
   const { current, phase, upNext, restOfLine, history, teamSize, source, here, checkIn } = court;
+  // teamSize is 4 only while 4 on 4 is running, so this reads "of 8" then, otherwise "of 10".
   const gameOneSize = teamSize * 2;
   return (
     <>
@@ -102,6 +103,7 @@ export function CourtView({ court, highlight }: { court: PublicCourt; highlight:
               {checkIn.open
                 ? `Game 1 is the first ${gameOneSize} to check in. Tap I'm here when you get to the gym.`
                 : `Game 1 is the first ${gameOneSize} to check in.`}
+              {court.canOfferFourOnFour && !court.allowFourOnFour ? " With 8 or 9 here, admins can run 4 on 4." : ""}
             </p>
           </div>
           {here.length > 0 ? (
@@ -128,6 +130,7 @@ export function CourtView({ court, highlight }: { court: PublicCourt; highlight:
           <div className="px-1">
             <h2 id="teams-heading" className="text-lg font-bold">
               {current.tentative ? "Game 1 teams" : `On court · Game ${current.number}`}
+              {(court.currentTeamSize ?? teamSize) === 4 ? <span className="ml-2 text-base font-semibold text-orange-600">4 on 4</span> : null}
             </h2>
             <p className="text-sm text-zinc-500">
               {current.tentative
