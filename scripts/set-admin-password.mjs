@@ -28,32 +28,71 @@ if (!url || !serviceKey) {
   );
 }
 
-// One reader for every question, with a queue so no line is lost. In a real
-// terminal readline echoes keystrokes through _writeToOutput, which we silence
-// while a hidden question is open; piped input is never echoed.
 const isTerminal = Boolean(process.stdin.isTTY);
-const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: isTerminal });
-let hideTyping = false;
-const writeToOutput = rl._writeToOutput.bind(rl);
-rl._writeToOutput = (text) => {
-  if (!hideTyping) writeToOutput(text);
-};
-const lines = [];
-const waiting = [];
-rl.on("line", (line) => (waiting.length ? waiting.shift()(line) : lines.push(line)));
-rl.on("close", () => {
-  while (waiting.length) waiting.shift()("");
-});
-const nextLine = () => (lines.length ? Promise.resolve(lines.shift()) : new Promise((resolve) => waiting.push(resolve)));
 
-/** Ask a question; with `hidden`, nothing typed is echoed. */
-async function ask(question, { hidden = false } = {}) {
+/** A normal question in a terminal: readline shows the question and what you type. */
+function askVisible(question) {
+  return new Promise((resolve) => {
+    const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+    rl.question(question, (answer) => {
+      rl.close();
+      resolve(answer);
+    });
+  });
+}
+
+/**
+ * A hidden question in a terminal: keystrokes are read directly in raw mode
+ * and nothing is printed (no characters, no dots). Backspace works; Ctrl-C quits.
+ */
+function askHidden(question) {
+  return new Promise((resolve) => {
+    const stdin = process.stdin;
+    process.stdout.write(question);
+    stdin.setRawMode(true);
+    stdin.setEncoding("utf8");
+    stdin.resume();
+    let value = "";
+    const finish = () => {
+      stdin.off("data", onData);
+      stdin.setRawMode(false);
+      stdin.pause();
+      process.stdout.write("\n");
+      resolve(value);
+    };
+    function onData(chunk) {
+      for (const ch of chunk) {
+        if (ch === "\r" || ch === "\n" || ch === "\u0004") return finish();
+        if (ch === "\u0003") {
+          stdin.setRawMode(false);
+          process.stdout.write("\nCancelled. Nothing was changed.\n");
+          process.exit(130);
+        }
+        if (ch === "\u007f" || ch === "\b") value = value.slice(0, -1);
+        else if (ch >= " ") value += ch;
+      }
+    }
+    stdin.on("data", onData);
+  });
+}
+
+/** Piped input (not a terminal): read every line once, never echo. */
+let pipedLines;
+async function askPiped(question) {
   process.stdout.write(question);
-  hideTyping = hidden;
-  const answer = await nextLine();
-  hideTyping = false;
-  if (hidden || !isTerminal) process.stdout.write("\n");
-  return answer;
+  if (!pipedLines) {
+    let data = "";
+    for await (const chunk of process.stdin) data += chunk;
+    pipedLines = data.split(/\r?\n/);
+  }
+  process.stdout.write("\n");
+  return pipedLines.shift() ?? "";
+}
+
+/** Ask a question; with `hidden`, nothing typed is shown. */
+function ask(question, { hidden = false } = {}) {
+  if (!isTerminal) return askPiped(question);
+  return hidden ? askHidden(question) : askVisible(question);
 }
 
 const supabase = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -84,7 +123,6 @@ if (password.length < 10) fail("Use at least 10 characters.");
 const confirm = await ask("Type it again: ", { hidden: true });
 if (password !== confirm) fail("The two passwords don't match. Nothing was changed.");
 
-rl.close();
 const existing = await findUserByEmail(email);
 if (existing) {
   const { error } = await supabase.auth.admin.updateUserById(existing.id, { password, email_confirm: true });
