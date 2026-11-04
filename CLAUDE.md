@@ -1,0 +1,107 @@
+@AGENTS.md
+
+# PickUp Game Day
+
+Web app for a pickup basketball group (~32 players). Players open a game day link from a group text, tap Yes/No, and watch a live line. On game day they tap "I'm here" at the gym; arrival order sets who plays. Admins create game days and run the court (attendance, tap the winner, see who's up next).
+
+- **SPEC.md is the source of truth for product rules.** If this file and SPEC.md disagree, SPEC.md wins — then fix this file.
+- **PLAN.md** has the schema, routes, and build phases.
+- Items marked _(pending)_ are defaults awaiting the owner's confirmation. Don't build anything that hard-codes them in more than one place.
+
+## Stack
+
+- **Next.js 16** (App Router, TypeScript strict, `src/` dir, Turbopack, `cacheComponents` on), **Tailwind CSS v4**, React 19. Next 16 differs from older versions: read `node_modules/next/dist/docs/` before using an API you're unsure of. Middleware is now **`src/proxy.ts`** (export `proxy`, Node runtime).
+- **Supabase**: Postgres, Realtime, Auth (magic links for admins, and for players creating game days). Clients: `src/lib/supabase/browser.ts`, `src/lib/supabase/server.ts`.
+- **Drizzle ORM** + `postgres` driver over Supabase's transaction pooler (`DATABASE_URL`) for all server reads/writes (transactions needed).
+- **Migrations are hand-written SQL** in `supabase/migrations/<timestamp>_<name>.sql`, applied in the Supabase SQL Editor. The Drizzle schema in `src/lib/db/schema.ts` must mirror them. Never edit an applied migration; add a new one.
+- **Resend** + React Email for email. Supabase Auth SMTP also goes through Resend.
+- **Vercel** hosting. **Vitest** for tests. **zod** v4 for validation. **libphonenumber-js** for phones. **@date-fns/tz** for time zones.
+- Package manager: **npm** (pnpm/corepack aren't installed on this machine).
+- Env: `src/lib/env.ts` (`serverEnv()`, server only, zod-validated) and `src/lib/public-env.ts` (NEXT_PUBLIC_* only). Every new key goes in `.env.example` too. `ADMIN_EMAILS` holds owners; co-admins live in the `admins` table.
+
+## Product rules (summary of SPEC.md)
+
+**Game days**
+- Created by admins (owner + a few co-admins) with date, start time, location. Default location: M.D. Anderson YMCA, 705 Cavalcade St, Houston, TX 77009 (code `MDYMCA`).
+- Code: `YYYYMMDD-LOCATIONCODE` using the Houston local date, e.g. `20261104-MDYMCA`. Admins type location codes. Same date + location again → `-02`, `-03` (first keeps its plain code, `-01` redirects to it) _(pending)_.
+- Recurring: any weekdays Mon–Sun + number of weeks; all game days are created up front.
+- Setting "players can create game days" exists, **off** at launch. Players must log in by magic link with their registered email to create one.
+- **All times are America/Chicago.** Store `timestamptz`; convert only through `src/lib/time.ts`.
+
+**Signing up**
+- First name, last name, US phone (required); email, height, weight, age (optional). With age, optional birth month + year.
+- Returning players recognized by phone or email; device remembered via signed cookie so they just tap Yes/No.
+- One +1 per player (guest first + last name required). The guest goes to the **end of the line at the moment they're added** (directly after the host if added at sign-up). Guest counts toward 10 and drops if the host drops _(pending)_.
+- RSVP Yes closes 11:59 PM Houston time the night before. After cutoff, Yes is blocked; No still works and still moves the line up.
+- No player cap. No identity verification for RSVPs _(accepted risk)_.
+
+**RSVP line (before game day — tentative)**
+- Yes voters ranked by when they said Yes. First come, first priority.
+- Live count everywhere, no refresh: "7 of 10. Need 3 more to confirm."
+- 10th Yes → game day **Confirmed**, tentative teams shown. Players 11+ are **Waiting**, in order.
+- Yes → No anytime. If they were in the first 10, next waiting person moves up automatically.
+- A drop that leaves fewer than 10 → back to **Not confirmed**. Confirmed email only the first time _(pending)_.
+
+**Game day: arrival and attendance**
+- Players tap **"I'm here"** at the gym; the timestamp sets the **playing order** (court queue). The RSVP line does not decide who plays. Host checks in their guest. Button shows from 2 h before start; no location check _(pending)_.
+- Admins confirm present / no-show for everyone who said Yes.
+- Admins can add walk-ins (no RSVP) at any time, even after cutoff.
+
+**Teams**
+- 5 on 5, needs 10 present. With 8 or 9 present, admins may choose 4 on 4.
+- Game 1: first 10 (or 8) arrivals. If ≥7 of them have height → sort tallest→shortest, snake draft (A, B, B, A, A, B…), missing heights = group average. Otherwise random.
+- Height and weight shown on rosters to everyone. **Age, birth month/year are stored but never shown or sent to the browser.**
+- After each game, an admin taps the winner. Winners stay on, no win limit.
+- Next 5 (or 4) in the court queue play the winners. If not enough are waiting, they all go in and the remaining spots are filled at random from the losers.
+- Losers not pulled back in go to the end of the court queue **in random order**.
+- App shows who is up next; final sorting happens on the court.
+
+**Email** (only players with an email)
+- Game confirmed → everyone in, when the 10th says Yes (once per game day).
+- Someone in the first 10 drops → "someone dropped" to confirmed players + "you're in" to whoever moved up.
+- SMS comes later. Don't build it yet.
+
+**Auth**: magic link. Admins: email in `admins`. Players: only to create game days (setting on), email must match a registered player. RSVPs and "I'm here" never require login.
+
+## Architecture rules
+
+- **All spec rules live in `src/lib/line/`** as pure functions. No DB, no `Date.now()`, no `Math.random()` inside — pass `now` and an `rng` in. Every spec bullet gets a test.
+- **Only `src/lib/services/` writes game state.** Every write runs in one transaction that first does `SELECT … FOR UPDATE` on the `game_days` row, then calls `lib/line`, persists, and increments `game_days.version`.
+- Services return **events** (`became_confirmed`, `dropped_from_in`, `moved_up`). Server Actions send emails from those events in `after()`, deduped via `email_log`.
+- Order is **derived**, never stored as numeric positions. RSVP line: `(line_key, id)`. Court queue: present + waiting, `(queue_key, queue_tiebreak, id)`; `queue_key` starts as `arrived_at`, and losers get a fresh `queue_key` with a random tiebreak.
+- Realtime: clients subscribe to UPDATEs on their `game_days` row only, then refetch `/api/g/[code]/state`. Also refetch on `visibilitychange`/focus (phones drop sockets).
+- **Never send phone numbers, emails, age, or birth month/year to the browser** except a player's own data on `/me`. Public payloads are built by one sanitizer function.
+- RLS enabled on every table. `anon` may SELECT only `game_days` and `locations`. The service-role key and DB URL are server-only.
+- Server Actions: validate with zod, identify the caller (device cookie or admin session), call a service. No business logic in components or actions.
+- No magic numbers: roster size (10), reduced minimum (8), team sizes (5/4), height threshold (7) come from `app_settings` / constants in `lib/line/constants.ts`.
+
+## Mobile-first UI conventions
+
+- Design at 375px wide first; desktop is a centered column (`max-w-md mx-auto`). Nothing depends on hover.
+- Tap targets ≥ 48px. Primary action (Yes/No) is a sticky bottom bar with safe-area padding (`pb-[env(safe-area-inset-bottom)]`).
+- One page per job: the game day page does sign-up, RSVP, line, and teams. Use bottom sheets, not new pages, for forms.
+- Forms: correct `inputMode`/`autocomplete` (`tel`, `email`, `given-name`, `family-name`), height as ft + in selects.
+- Optimistic UI on Yes/No, reconciled with server state. Show a clear "Live" / "Reconnecting…" indicator.
+- Dynamic OG image per game day so group-text previews show date and count.
+- Text sizes ≥ 16px on inputs (prevents iOS zoom). Respect dark mode via Tailwind `dark:`.
+- Plain, short copy ("You're #8 in line", "You're in", "Waiting — 2 ahead of you").
+
+## Code conventions
+
+- TypeScript strict; no `any`. Prefer `type` over `interface`. Named exports.
+- Files kebab-case; React components PascalCase. Server Components by default; `"use client"` only where needed (live list, forms).
+- Folder layout: `src/app` (routes), `src/components`, `src/lib/line` (rules), `src/lib/services` (transactions), `src/lib/db` (Drizzle schema/client), `src/lib/email`, `src/lib/time.ts`, `src/lib/identity.ts`.
+- DB naming: snake_case tables/columns; enums as Postgres enums. Every schema change = a new migration file; never edit an applied migration. New tables must enable RLS and revoke browser access unless they're intentionally public.
+- Dates: use `@date-fns/tz` with `"America/Chicago"`; never `new Date().toLocaleString()` without the zone.
+- Env vars validated at boot in `src/lib/env.ts`. Never commit `.env*` (except `.env.example`).
+- Tests next to code (`*.test.ts`). Run `npm test`, `npm run typecheck`, and `npm run lint` before calling work done.
+
+## Commands
+
+```
+npm run dev        # local dev, http://localhost:3000
+npm run build
+npm test           # vitest run
+npm run typecheck  # tsc --noEmit
+npm run lint
+```
