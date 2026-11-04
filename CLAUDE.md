@@ -11,7 +11,7 @@ Web app for a pickup basketball group (~32 players). Players open a game day lin
 ## Stack
 
 - **Next.js 16** (App Router, TypeScript strict, `src/` dir, Turbopack, `cacheComponents` on), **Tailwind CSS v4**, React 19. Next 16 differs from older versions: read `node_modules/next/dist/docs/` before using an API you're unsure of. Middleware is now **`src/proxy.ts`** (export `proxy`, Node runtime).
-- **Supabase**: Postgres, Realtime, Auth (magic links for admins, and for players creating game days). Clients: `src/lib/supabase/browser.ts`, `src/lib/supabase/server.ts`.
+- **Supabase**: Postgres, Realtime, Auth (admins: email + password via `signInWithPassword`; players creating game days: magic link). Clients: `src/lib/supabase/browser.ts`, `src/lib/supabase/server.ts`.
 - **Drizzle ORM** + `postgres` driver over Supabase's transaction pooler (`DATABASE_URL`) for all server reads/writes (transactions needed).
 - **Migrations are hand-written SQL** in `supabase/migrations/<timestamp>_<name>.sql`, applied in the Supabase SQL Editor. The Drizzle schema in `src/lib/db/schema.ts` must mirror them. Never edit an applied migration; add a new one.
 - **Resend** for email, with plain HTML + text templates in `src/lib/email/templates.ts` (no React Email). Supabase Auth SMTP also goes through Resend.
@@ -61,7 +61,7 @@ Web app for a pickup basketball group (~32 players). Players open a game day lin
 - Someone in the first 10 drops → "someone dropped" to confirmed players + "you're in" to whoever moved up.
 - SMS comes later. Don't build it yet.
 
-**Auth**: magic link. Admins: email in `admins`. Players: only to create game days (setting on), email must match a registered player. RSVPs and "I'm here" never require login.
+**Auth**: Admins sign in with email + password (account set with `npm run admin:password`); email must be in `ADMIN_EMAILS` or `admins`. Players: magic link, only to create game days (setting on), email must match a registered player. RSVPs and "I'm here" never require login.
 
 ## Architecture rules
 
@@ -76,7 +76,7 @@ Web app for a pickup basketball group (~32 players). Players open a game day lin
 - Browser-bound game day data is built only by `buildGameDayState()` in `src/lib/game-day/public-state.ts` from the narrow `RosterRow` select in `load-state.ts`. Never widen that select with private columns.
 - Device identity: `src/lib/identity.ts` (httpOnly HMAC-signed `pgd_player` cookie, 400 days). Returning lookup by phone/email in `src/lib/services/players.ts`.
 - Next 16 + `cacheComponents`: anything reading cookies/DB in a page goes inside `<Suspense>`. A server component that reads the DB without touching cookies must `await connection()` first, or it gets frozen at build time.
-- Admin auth: `src/lib/auth.ts` is the only place that decides access (`requireAdmin`, `getAdminSession`, `getCreator`, `mayRequestMagicLink`). Every admin page AND every admin Server Action calls it; `src/proxy.ts` only refreshes the Supabase session and does an optimistic redirect. Magic links land on `/auth/callback` (PKCE code) or `/auth/confirm` (token_hash template). `DEV_ADMIN_EMAIL` is a local-dev-only stand-in, ignored outside `next dev`.
+- Admin auth: `src/lib/auth.ts` is the only place that decides access (`requireAdmin`, `getAdminSession`, `getCreator`, `mayRequestMagicLink`). Every admin page AND every admin Server Action calls it; `src/proxy.ts` only refreshes the Supabase session and does an optimistic redirect. Admin accounts are created / reset with `npm run admin:password` (`scripts/set-admin-password.mjs`, service-role key, no email). Player magic links land on `/auth/callback` (PKCE code) or `/auth/confirm` (token_hash template); stray landings are forwarded by `src/lib/auth-redirect.ts`. `DEV_ADMIN_EMAIL` is a local-dev-only stand-in, ignored outside `next dev`.
 - Game day creation rules (dates, codes, start times) are pure in `src/lib/schedule/plan.ts`; `src/lib/services/schedule.ts` writes them in one transaction, locking the location row while numbering -02/-03 codes.
 - Court (game day): pure rules in `src/lib/line/court.ts` build on Phase 3 `makeFirstTeams` / `rotate`. Game 1's tentative teams use a seeded draw (`tentativeTeams`) so every phone and the admin's first Who Won? tap agree. `src/lib/services/court.ts` `recordWinner` saves game 1 from those teams on the first tap, rotates, and guards double taps with `gameNumber`. Each tap stores an `undo_snapshot` on the game it creates; `undoLastResult` undoes only the most recent result (undoing game 1 returns to the tentative teams). The court line is **people who are here, in arrival order**: check-in sets `attendance = present`, `arrived_at` and `queue_key` to the arrival time; game 1 is the first 10 arrivals (`src/lib/line/arrival.ts` `gameOneFromArrivals`). Before check-in opens (and nobody's here) the page only shows an RSVP preview, and Who Won? is disabled.
 - Game size: `src/lib/line/game-size.ts` `nextTeamSize(hereCount, allowFourOnFour)` decides each game from who's here: 5 on 5 with 10+, 4 on 4 with 8–9 only after an admin taps "Run 4 on 4" (`game_days.allow_four_on_four`). Growing 4→5: winners add one from the front of the line; shrinking 5→4: a random winner sits out at the front of the line (`planNextGame` `winnersBenched`).

@@ -17,7 +17,7 @@ export default function LoginPage({ searchParams }: PageProps<"/login">) {
         <p className="text-sm font-semibold uppercase tracking-wide text-orange-600">PickUp Game Day</p>
         <h1 className="text-3xl font-bold tracking-tight">Sign in</h1>
         <p className="mt-1 text-zinc-600 dark:text-zinc-400">
-          For admins, and for players creating a game day. Players don&apos;t need to sign in to RSVP.
+          Admin sign-in. Players don&apos;t need to sign in to RSVP.
         </p>
       </div>
       <Suspense fallback={<div className="h-40 animate-pulse rounded-2xl bg-zinc-200 dark:bg-zinc-800" />}>

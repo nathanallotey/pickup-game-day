@@ -40,7 +40,12 @@ export type AdminSession = { adminId: string; email: string; isOwner: boolean };
 
 export async function getAdminSession(): Promise<AdminSession | null> {
   const signedIn = await getSignedIn();
-  if (!signedIn || !(await isAdminEmail(signedIn.email))) return null;
+  return signedIn ? adminSessionFor(signedIn) : null;
+}
+
+/** The admin session for a known signed-in user (e.g. right after a password sign-in), or null. */
+export async function adminSessionFor(signedIn: SignedIn): Promise<AdminSession | null> {
+  if (!(await isAdminEmail(signedIn.email))) return null;
 
   const isOwner = appEnv().ADMIN_EMAILS.includes(signedIn.email);
   // Keep an admins row for every admin (owners too) so created_by_admin_id has something to point at.
@@ -68,8 +73,10 @@ export async function requireAdmin(nextPath: string): Promise<AdminSession> {
 /** A registered player (by email) allowed to create game days while the setting is on. */
 export async function getPlayerCreator(): Promise<{ playerId: string; firstName: string } | null> {
   const signedIn = await getSignedIn();
-  if (!signedIn) return null;
-  if (!(await getSettings()).playersCanCreateGames) return null;
+  return signedIn ? playerCreatorFor(signedIn) : null;
+}
+
+async function playerCreatorFor(signedIn: SignedIn): Promise<{ playerId: string; firstName: string } | null> {  if (!(await getSettings()).playersCanCreateGames) return null;
   const [player] = await db()
     .select({ id: players.id, firstName: players.firstName, authUserId: players.authUserId })
     .from(players)
@@ -88,9 +95,15 @@ export type Creator =
 
 /** Who may create game days right now: any admin, or a signed-in player when the setting is on. */
 export async function getCreator(): Promise<Creator | null> {
-  const admin = await getAdminSession();
+  const signedIn = await getSignedIn();
+  return signedIn ? creatorFor(signedIn) : null;
+}
+
+/** Same as getCreator, for a user we already know is signed in. */
+export async function creatorFor(signedIn: SignedIn): Promise<Creator | null> {
+  const admin = await adminSessionFor(signedIn);
   if (admin) return { kind: "admin", adminId: admin.adminId, email: admin.email };
-  const player = await getPlayerCreator();
+  const player = await playerCreatorFor(signedIn);
   return player ? { kind: "player", ...player } : null;
 }
 

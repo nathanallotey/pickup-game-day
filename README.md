@@ -9,16 +9,15 @@ RSVP and court-rotation app for a pickup basketball group. See `SPEC.md` (rules)
 3. Run each file in `supabase/migrations/` in name order in the Supabase SQL Editor (currently five).
 4. `npm run dev` → http://localhost:3000
 
-### Admin sign-in (Supabase Auth)
+### Admin sign-in (email + password)
 
-In the Supabase dashboard:
+Admins sign in at `/login` with email and password (Supabase Auth). No emails are involved.
 
-1. **Authentication → URL Configuration**: set Site URL to your app URL, and add redirect URLs `http://localhost:3000/**` and `https://<your-domain>/**`.
-2. **Authentication → Emails → SMTP Settings**: turn on custom SMTP with Resend (host `smtp.resend.com`, port `465`, user `resend`, password = your Resend API key, sender on `hoops.digitalblvd.co`). Supabase's built-in mailer only sends a few emails per hour.
-3. Optional, so links work even if opened in a different browser: **Authentication → Emails → Magic Link** template, change the link to
-   `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next=/admin`
+1. Put `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env.local` (Supabase → Project Settings → API Keys).
+2. Run `npm run admin:password` and pick a password (10+ characters, typing is hidden). It creates the admin's Supabase account (email already confirmed) or resets its password. Run it again any time to reset a forgotten password; `npm run admin:password -- someone@example.com` for a co-admin.
+3. Sign in at `https://<your-app>/login`. Change the password later under Admin → Settings.
 
-Only emails in `ADMIN_EMAILS` (or the `admins` table) get a link. Sign in at `/login`.
+Only emails in `ADMIN_EMAILS` (or the `admins` table) are let in. Players creating game days (if that setting is on) can still use the "Email me a link instead" option, which needs Supabase's URL Configuration to list your app's URL.
 
 ### Email (Resend)
 

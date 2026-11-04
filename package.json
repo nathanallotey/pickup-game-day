@@ -11,7 +11,8 @@
     "test": "vitest run --passWithNoTests",
     "test:watch": "vitest",
     "db:local": "node scripts/local-db.mjs",
-    "dev:local": "DATABASE_URL=postgres://postgres:postgres@127.0.0.1:54329/postgres DB_POOL_MAX=1 DEV_ADMIN_EMAIL=first-admin next dev"
+    "dev:local": "DATABASE_URL=postgres://postgres:postgres@127.0.0.1:54329/postgres DB_POOL_MAX=1 DEV_ADMIN_EMAIL=first-admin next dev",
+    "admin:password": "node --env-file=.env.local scripts/set-admin-password.mjs"
   },
   "dependencies": {
     "@date-fns/tz": "^1.5.0",
