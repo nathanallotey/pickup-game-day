@@ -16,6 +16,9 @@ export async function GET(request: NextRequest) {
   if (!tokenHash || !type || !otpTypes.has(type)) return linkFailed();
   const supabase = await createSupabaseServerClient();
   const { error } = await supabase.auth.verifyOtp({ type, token_hash: tokenHash });
-  if (error) return linkFailed();
+  if (error) {
+    console.warn("[auth] token verification failed", { status: error.status, code: error.code, message: error.message });
+    return linkFailed(error.message);
+  }
   return landAfterSignIn(request.nextUrl.searchParams.get("next"));
 }

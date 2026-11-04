@@ -22,6 +22,10 @@ export async function landAfterSignIn(nextParam: string | null): Promise<NextRes
   return NextResponse.redirect(new URL(next, base));
 }
 
-export function linkFailed(): NextResponse {
-  return NextResponse.redirect(new URL("/login?error=link", appEnv().NEXT_PUBLIC_APP_URL));
+/** Back to /login with a "link didn't work" message, plus Supabase's reason when it gave one. */
+export function linkFailed(reason?: string | null): NextResponse {
+  const url = new URL("/login", appEnv().NEXT_PUBLIC_APP_URL);
+  url.searchParams.set("error", "link");
+  if (reason) url.searchParams.set("reason", reason.slice(0, 160));
+  return NextResponse.redirect(url);
 }

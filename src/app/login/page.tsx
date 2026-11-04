@@ -31,12 +31,14 @@ async function LoginBody({ searchParams }: { searchParams: PageProps<"/login">["
   const params = await searchParams;
   const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
   const error = first(params.error);
+  const reason = first(params.reason)?.slice(0, 160);
   const next = safeNextPath(first(params.next), "/admin");
   return (
     <>
       {error && errorMessages[error] ? (
         <p role="alert" className="rounded-2xl bg-red-50 p-3 text-red-800 dark:bg-red-950/60 dark:text-red-200">
           {errorMessages[error]}
+          {reason ? <span className="mt-1 block text-sm opacity-80">{reason}</span> : null}
         </p>
       ) : null}
       {first(params.signed_out) ? (
