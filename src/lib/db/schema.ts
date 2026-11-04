@@ -175,6 +175,8 @@ export const emailLog = pgTable("email_log", {
     .references(() => players.id, { onDelete: "cascade" }),
   kind: emailKind("kind").notNull(),
   dedupeKey: text("dedupe_key").notNull().default(""),
+  /** What happened (who dropped / moved up), for the email text. */
+  payload: jsonb("payload").$type<import("@/lib/email/templates").EmailDetails>().notNull().default({}),
   resendId: text("resend_id"),
   status: emailStatus("status").notNull().default("queued"),
   error: text("error"),

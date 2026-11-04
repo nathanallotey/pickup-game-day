@@ -14,7 +14,7 @@ Web app for a pickup basketball group (~32 players). Players open a game day lin
 - **Supabase**: Postgres, Realtime, Auth (magic links for admins, and for players creating game days). Clients: `src/lib/supabase/browser.ts`, `src/lib/supabase/server.ts`.
 - **Drizzle ORM** + `postgres` driver over Supabase's transaction pooler (`DATABASE_URL`) for all server reads/writes (transactions needed).
 - **Migrations are hand-written SQL** in `supabase/migrations/<timestamp>_<name>.sql`, applied in the Supabase SQL Editor. The Drizzle schema in `src/lib/db/schema.ts` must mirror them. Never edit an applied migration; add a new one.
-- **Resend** + React Email for email. Supabase Auth SMTP also goes through Resend.
+- **Resend** for email, with plain HTML + text templates in `src/lib/email/templates.ts` (no React Email). Supabase Auth SMTP also goes through Resend.
 - **Vercel** hosting. **Vitest** for tests. **zod** v4 for validation. **libphonenumber-js** for phones. **@date-fns/tz** for time zones.
 - Package manager: **npm** (pnpm/corepack aren't installed on this machine).
 - Env: `src/lib/env.ts` (`appEnv()`, `dbEnv()`, `supabaseEnv()`, `emailEnv()`, each validated on first use so one missing feature's keys don't break the others; server only) and `src/lib/public-env.ts` (NEXT_PUBLIC_* only). Every new key goes in `.env.example` too. `ADMIN_EMAILS` holds owners; co-admins live in the `admins` table.
@@ -67,7 +67,7 @@ Web app for a pickup basketball group (~32 players). Players open a game day lin
 
 - **All spec rules live in `src/lib/line/`** as pure functions. No DB, no `Date.now()`, no `Math.random()` inside — pass `now` and an `rng` in. Every spec bullet gets a test.
 - **Only `src/lib/services/` writes game state.** Every write runs in one transaction that first does `SELECT … FOR UPDATE` on the `game_days` row, then calls `lib/line`, persists, and increments `game_days.version`.
-- Services return **events** (`became_confirmed`, `dropped_from_in`, `moved_up`). Server Actions send emails from those events in `after()`, deduped via `email_log`.
+- Emails: `saveLine` (every line change) runs `planLineEmails` (`src/lib/email/plan.ts`, pure) and queues rows in `email_log` **inside the same locked transaction**; the unique (game_day, player, kind, dedupe_key) key and `game_days.confirmed_email_sent_at` make each email queue at most once. Actions call `sendAfter(result)`, which sends the queued ids in `after()` with Resend idempotency keys. Without RESEND_API_KEY rows stay `queued`. Only players with an email; +1 guests never.
 - Order is **derived**, never stored as numeric positions. RSVP line: always rank in TS with `rankLine()` (`line_key`, then players before guests on ties, then `id`; guests whose host isn't on the line are dropped). Court queue: present + waiting, `(queue_key, queue_tiebreak, id)`; `queue_key` starts as `arrived_at`, and losers get a fresh `queue_key` with a random tiebreak.
 - Realtime: clients subscribe to UPDATEs on their `game_days` row only, then refetch `/api/g/[code]/state`. Also refetch on `visibilitychange`/focus (phones drop sockets).
 - **Never send phone numbers, emails, age, or birth month/year to the browser** except a player's own data on `/me`. Public payloads are built by one sanitizer function.

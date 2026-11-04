@@ -6,7 +6,7 @@ RSVP and court-rotation app for a pickup basketball group. See `SPEC.md` (rules)
 
 1. `npm install`
 2. Copy `.env.example` to `.env.local` and fill in the values.
-3. Run each file in `supabase/migrations/` in name order in the Supabase SQL Editor (currently four).
+3. Run each file in `supabase/migrations/` in name order in the Supabase SQL Editor (currently five).
 4. `npm run dev` → http://localhost:3000
 
 ### Admin sign-in (Supabase Auth)
@@ -19,6 +19,14 @@ In the Supabase dashboard:
    `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next=/admin`
 
 Only emails in `ADMIN_EMAILS` (or the `admins` table) get a link. Sign in at `/login`.
+
+### Email (Resend)
+
+1. In Resend, verify the domain `hoops.digitalblvd.co` (Domains → add the DNS records it shows).
+2. Create an API key (Sending access) and set `RESEND_API_KEY` in `.env.local` (and in Vercel). `EMAIL_FROM` is `PickUp Game Day <games@hoops.digitalblvd.co>`.
+3. Restart the dev server, sign in, and open **Admin → Settings → Send a test email**. Pick an email type and tap **Send test email**. Use `delivered@resend.dev` to test without a real inbox, or your own address to see it arrive. **Preview** shows the email without sending.
+
+If sending fails, the box shows Resend's exact error (for example an unverified domain).
 
 ### Without Supabase
 

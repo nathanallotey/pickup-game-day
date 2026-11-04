@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { AdminHeader } from "@/components/admin/admin-header";
 import { PageSkeleton } from "@/components/admin/page-skeleton";
 import { PlayersCanCreateToggle } from "@/components/admin/settings-form";
+import { TestEmailForm } from "@/components/admin/test-email-form";
 import { requireAdmin } from "@/lib/auth";
 import { appEnv } from "@/lib/env";
 import { getSettings } from "@/lib/services/settings";
@@ -27,6 +28,7 @@ async function Settings() {
       <AdminHeader email={admin.email} current="settings" />
       <h1 className="text-2xl font-bold">Settings</h1>
       <PlayersCanCreateToggle initial={settings.playersCanCreateGames} />
+      <TestEmailForm defaultTo={admin.email} />
       <section className="flex flex-col gap-2 rounded-3xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
         <h2 className="font-semibold">Admins</h2>
         <ul className="text-zinc-700 dark:text-zinc-300">

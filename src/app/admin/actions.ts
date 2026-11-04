@@ -7,6 +7,10 @@ import { removeFromLine, restoreToLine, type AdminLineServiceError } from "@/lib
 import { addWalkIn, setAttendance, type ArrivalError } from "@/lib/services/arrival";
 import { recordWinner, setFourOnFour, undoLastResult, type RecordWinnerError, type UndoError } from "@/lib/services/court";
 import { setPlayersCanCreateGames } from "@/lib/services/settings";
+import { sendAfter, sendEmail } from "@/lib/email/send";
+import { renderEmail } from "@/lib/email/templates";
+import { emailEnv } from "@/lib/env";
+import { sampleEmailGameDay } from "@/lib/email/sample";
 
 export type LineActionResult = { ok: true; gameDay: AdminGameDay } | { ok: false; error: string; gameDay?: AdminGameDay };
 
@@ -27,6 +31,7 @@ async function lineAction(
   if (!(await getAdminSession())) return notAdmin;
   const { code, entryId } = idsSchema.parse(input);
   const result = await run({ code, entryId, now: new Date() });
+  sendAfter(result);
   const gameDay = (await loadAdminGameDay(code)) ?? undefined;
   if (!result.ok) return { ok: false, error: lineErrors[result.error], gameDay };
   if (!gameDay) return { ok: false, error: lineErrors.game_day_not_found };
@@ -150,4 +155,49 @@ export async function setPlayersCanCreateGamesAction(enabled: boolean): Promise<
   const value = z.boolean().parse(enabled);
   await setPlayersCanCreateGames(value);
   return { ok: true, enabled: value };
+}
+
+/**
+ * Send one sample email (Game Confirmed / Spot Opened / You're In) to any
+ * address, using the next upcoming game day. Not logged, not tied to the line.
+ * Returns Resend's exact error so setup problems are easy to fix.
+ */
+export async function sendTestEmailAction(
+  to: string,
+  kind: "confirmed" | "someone_dropped" | "youre_in",
+): Promise<{ ok: true; id: string; from: string } | { ok: false; error: string }> {
+  const admin = await getAdminSession();
+  if (!admin) return notAdmin;
+  const parsed = z
+    .object({ to: z.email("Enter a valid email"), kind: z.enum(["confirmed", "someone_dropped", "youre_in"]) })
+    .safeParse({ to: to.trim(), kind });
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the email address." };
+
+  const sample = await sampleEmailGameDay();
+  const email = renderEmail(parsed.data.kind, {
+    firstName: "Test",
+    gameDay: sample,
+    details: { droppedNames: ["Andre C."], movedUpNames: ["Luis H."], count: 10, rosterSize: 10 },
+  });
+  const result = await sendEmail(parsed.data.to, { ...email, subject: `[Test] ${email.subject}` });
+  if (!result.ok) return result;
+  let from = "";
+  try {
+    from = emailEnv().EMAIL_FROM;
+  } catch {}
+  return { ok: true, id: result.id, from };
+}
+
+/** Render a sample email for the Settings preview (nothing is sent). */
+export async function previewEmailAction(
+  kind: "confirmed" | "someone_dropped" | "youre_in",
+): Promise<{ ok: true; subject: string; html: string } | { ok: false; error: string }> {
+  if (!(await getAdminSession())) return notAdmin;
+  const parsedKind = z.enum(["confirmed", "someone_dropped", "youre_in"]).parse(kind);
+  const email = renderEmail(parsedKind, {
+    firstName: "Test",
+    gameDay: await sampleEmailGameDay(),
+    details: { droppedNames: ["Andre C."], movedUpNames: ["Luis H."], count: 10, rosterSize: 10 },
+  });
+  return { ok: true, subject: email.subject, html: email.html };
 }

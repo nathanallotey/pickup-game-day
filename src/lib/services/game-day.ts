@@ -3,7 +3,9 @@ import { eq, sql } from "drizzle-orm";
 import { db, type Tx } from "@/lib/db/client";
 import { appSettings, gameDays, lineEntries } from "@/lib/db/schema";
 import { REDUCED_ROSTER_MIN, ROSTER_SIZE } from "@/lib/line/constants";
+import { planLineEmails } from "@/lib/email/plan";
 import { diffLine, type LineChange } from "@/lib/line/rsvp";
+import { queueLineEmails } from "./email-queue";
 import type { LineEntry } from "@/lib/line/types";
 
 export type GameDayRow = typeof gameDays.$inferSelect;
@@ -65,9 +67,14 @@ function toLineEntry(row: EntryRow): LineEntry {
 /** Who a brand-new (or re-added) entry is. */
 export type EntryIdentity = { playerId: string } | { firstName: string; lastName: string };
 
+/** A saved line change, plus the emails it queued (send them after the transaction commits). */
+export type SavedLineChange = LineChange & { queuedEmailIds: string[] };
+
 /**
- * Write the entries that changed, update the game day's Confirmed flag, and
- * bump its version (which is what Realtime clients listen for).
+ * Write the entries that changed, update the game day's Confirmed flag, bump
+ * its version (which is what Realtime clients listen for), and queue any
+ * Game Confirmed / Spot Opened / You're In emails, all in the caller's
+ * locked transaction.
  */
 export async function saveLine(
   tx: Tx,
@@ -76,7 +83,7 @@ export async function saveLine(
   after: readonly LineEntry[],
   identities: ReadonlyMap<string, EntryIdentity>,
   now: Date,
-): Promise<LineChange> {
+): Promise<SavedLineChange> {
   const beforeById = new Map(before.rows.map((row) => [row.id, row]));
 
   for (const entry of after) {
@@ -117,10 +124,21 @@ export async function saveLine(
     }
   }
 
-  const change = diffLine(before.entries, after, await rosterSize(tx));
+  const roster = await rosterSize(tx);
+  const change = diffLine(before.entries, after, roster);
+  const plan = planLineEmails({
+    change,
+    confirmedEmailAlreadySent: gameDay.confirmedEmailSentAt !== null,
+    version: gameDay.version + 1,
+  });
+  const queuedEmailIds = await queueLineEmails(tx, gameDay.id, plan, change, roster);
   await tx
     .update(gameDays)
-    .set({ isConfirmed: change.after.isConfirmed, version: sql`${gameDays.version} + 1` })
+    .set({
+      isConfirmed: change.after.isConfirmed,
+      version: sql`${gameDays.version} + 1`,
+      ...(plan.marksConfirmedSent ? { confirmedEmailSentAt: now } : {}),
+    })
     .where(eq(gameDays.id, gameDay.id));
-  return change;
+  return { ...change, queuedEmailIds };
 }

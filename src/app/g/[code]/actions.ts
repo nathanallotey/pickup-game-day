@@ -7,6 +7,7 @@ import { forgetDevice, getDevicePlayerId, rememberDevice } from "@/lib/identity"
 import { findReturningPlayer, getPlayerSummary, signUpPlayer } from "@/lib/services/players";
 import { bringGuest, dropGuest, respond, type RsvpServiceError } from "@/lib/services/rsvp";
 import { checkIn, type ArrivalError } from "@/lib/services/arrival";
+import { sendAfter } from "@/lib/email/send";
 import { guestSchema, returningSchema, signUpSchema } from "@/lib/validation/player";
 
 export type ActionResult =
@@ -56,6 +57,7 @@ export async function setResponse(rawCode: string, rawResponse: "yes" | "no"): P
   if (!playerId) return notSignedIn;
 
   const result = await respond({ code, playerId, response, now: new Date() });
+  sendAfter(result);
   if (!result.ok) return { ok: false, error: rsvpMessages[result.error], state: await stateFor(code, playerId) };
   return { ok: true, state: await stateFor(code, playerId) };
 }
@@ -95,10 +97,12 @@ export async function signUpAndJoin(rawCode: string, input: unknown): Promise<Ac
 
   const now = new Date();
   const joined = await respond({ code, playerId: player.id, response: "yes", now });
+  sendAfter(joined);
   if (!joined.ok) return { ok: false, error: rsvpMessages[joined.error], state: await stateFor(code, player.id) };
 
   if (guest?.success) {
     const added = await bringGuest({ code, playerId: player.id, ...guest.data, now });
+    sendAfter(added);
     if (!added.ok) return { ok: false, error: rsvpMessages[added.error], state: await stateFor(code, player.id) };
   }
 
@@ -136,6 +140,7 @@ export async function addPlusOne(rawCode: string, input: unknown): Promise<Actio
     return { ok: false, error: "Enter your guest's first and last name.", fieldErrors: fieldErrors(parsed.error) };
   }
   const result = await bringGuest({ code, playerId, ...parsed.data, now: new Date() });
+  sendAfter(result);
   if (!result.ok) return { ok: false, error: rsvpMessages[result.error], state: await stateFor(code, playerId) };
   return { ok: true, state: await stateFor(code, playerId) };
 }
@@ -145,6 +150,7 @@ export async function removePlusOne(rawCode: string): Promise<ActionResult> {
   const playerId = await currentPlayerId();
   if (!playerId) return notSignedIn;
   const result = await dropGuest({ code, playerId, now: new Date() });
+  sendAfter(result);
   if (!result.ok) return { ok: false, error: rsvpMessages[result.error], state: await stateFor(code, playerId) };
   return { ok: true, state: await stateFor(code, playerId) };
 }

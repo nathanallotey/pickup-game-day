@@ -1,12 +1,12 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { addGuest, removeGuest, sayNo, sayYes, type LineChange, type RsvpError } from "@/lib/line/rsvp";
+import { addGuest, removeGuest, sayNo, sayYes, type RsvpError } from "@/lib/line/rsvp";
 import type { LineEntry, Result } from "@/lib/line/types";
-import { loadLine, saveLine, withLockedGameDay, type EntryIdentity, type GameDayRow } from "./game-day";
+import { loadLine, saveLine, withLockedGameDay, type SavedLineChange, type EntryIdentity, type GameDayRow } from "./game-day";
 
 export type RsvpServiceError = RsvpError | "game_day_not_found" | "game_day_closed" | "not_on_line";
 
-type ServiceResult = Result<LineChange, RsvpServiceError>;
+type ServiceResult = Result<SavedLineChange, RsvpServiceError>;
 
 function isActive(gameDay: GameDayRow): boolean {
   return gameDay.status === "scheduled" || gameDay.status === "in_play";
