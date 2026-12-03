@@ -6,6 +6,7 @@ import { gameDays, gamePlayers, games, lineEntries, players, type UndoSnapshot }
 import { arrivalOrder, gameOneFromArrivals } from "@/lib/line/arrival";
 import { courtQueue, planNextGame, tentativeTeams } from "@/lib/line/court";
 import { nextTeamSize } from "@/lib/line/game-size";
+import { teamChanges, validateTeams, type TeamEditError } from "@/lib/line/team-edit";
 import { splitLine } from "@/lib/line/order";
 import type { Result, Rng } from "@/lib/line/types";
 import { loadLine, sizeRules, withLockedGameDay } from "./game-day";
@@ -224,8 +225,9 @@ export async function undoLastResult(input: {
       .set({ courtState: "waiting" })
       .where(and(eq(lineEntries.gameDayId, gameDay.id), eq(lineEntries.courtState, "on_court")));
 
-    if (finished.number === 1) {
+    if (finished.number === 1 && !finished.teamsSetByAdmin) {
       // Game 1 was saved by the first tap; undoing it returns to the tentative teams.
+      // (A game 1 whose teams an admin set goes back on court instead, below.)
       await tx.delete(games).where(eq(games.id, finished.id));
       await tx.update(gameDays).set({ status: "scheduled", teamMode: null }).where(eq(gameDays.id, gameDay.id));
     } else {
@@ -244,6 +246,84 @@ export async function undoLastResult(input: {
       .set({ version: sql`${gameDays.version} + 1` })
       .where(eq(gameDays.id, gameDay.id));
     return { ok: true, value: { undoneGame: finished.number } };
+  });
+  return result ?? { ok: false, error: "game_day_not_found" };
+}
+
+export type SetTeamsError = TeamEditError | "game_day_not_found" | "game_day_closed" | "stale";
+
+/**
+ * An admin sets the teams by hand, for game 1 before it's played or for the
+ * game on court. Every player must be here. Game 1 is then saved on court with
+ * these teams (no longer rebuilt from the automatic matching). Anyone taken off
+ * the court goes to the front of the line; anyone put on comes off the line.
+ * `gameNumber` is the game being edited (1 for the tentative game 1), as a
+ * stale-screen guard.
+ */
+export async function setTeams(input: {
+  code: string;
+  gameNumber: number;
+  teamA: string[];
+  teamB: string[];
+  now: Date;
+}): Promise<Result<{ gameNumber: number }, SetTeamsError>> {
+  const result = await withLockedGameDay(input.code, async (tx, gameDay): Promise<Result<{ gameNumber: number }, SetTeamsError>> => {
+    if (gameDay.status === "canceled" || gameDay.status === "finished") return { ok: false, error: "game_day_closed" };
+
+    const line = await loadLine(tx, gameDay.id);
+    const rules = await sizeRules(tx);
+    const onLine = new Set(splitLine(line.entries, rules.rosterSize).ranked.map((entry) => entry.id));
+    const here = new Set(line.rows.filter((row) => onLine.has(row.id) && row.attendance === "present").map((row) => row.id));
+    const valid = validateTeams({ teamA: input.teamA, teamB: input.teamB, here, maxPerTeam: rules.rosterSize / 2 });
+    if (!valid.ok) return valid;
+    const teams = valid.value;
+    const teamSize = Math.max(teams.teamA.length, teams.teamB.length);
+
+    const dayGames = await tx.select().from(games).where(eq(games.gameDayId, gameDay.id)).orderBy(asc(games.number));
+    const current = dayGames.find((game) => game.status === "playing");
+
+    let gameId: string;
+    let onCourtBefore: string[];
+    if (current) {
+      if (current.number !== input.gameNumber) return { ok: false, error: "stale" };
+      gameId = current.id;
+      onCourtBefore = (await tx.select().from(gamePlayers).where(eq(gamePlayers.gameId, current.id))).map((p) => p.lineEntryId);
+      await tx.delete(gamePlayers).where(eq(gamePlayers.gameId, current.id));
+      await tx.update(games).set({ teamSize, teamsSetByAdmin: true }).where(eq(games.id, current.id));
+    } else {
+      // Game 1 hasn't been played: save it on court now, with the admin's teams.
+      if (dayGames.length > 0 || input.gameNumber !== 1) return { ok: false, error: "stale" };
+      const [game1] = await tx
+        .insert(games)
+        .values({ gameDayId: gameDay.id, number: 1, teamSize, status: "playing", startedAt: input.now, teamsSetByAdmin: true })
+        .returning({ id: games.id });
+      gameId = game1.id;
+      onCourtBefore = [];
+      await tx.update(gameDays).set({ status: "in_play" }).where(eq(gameDays.id, gameDay.id));
+    }
+
+    await tx.insert(gamePlayers).values([
+      ...teams.teamA.map((lineEntryId) => ({ gameId, lineEntryId, team: "A" as const })),
+      ...teams.teamB.map((lineEntryId) => ({ gameId, lineEntryId, team: "B" as const })),
+    ]);
+
+    const { joined, benched } = teamChanges(onCourtBefore, teams);
+    if (joined.length > 0) {
+      await tx.update(lineEntries).set({ courtState: "on_court" }).where(inArray(lineEntries.id, joined));
+    }
+    // Taken off the court: back to the very front of the line, in the order they were listed.
+    for (const [index, entryId] of benched.entries()) {
+      await tx
+        .update(lineEntries)
+        .set({ courtState: "waiting", queueKey: new Date(index), queueTiebreak: index })
+        .where(eq(lineEntries.id, entryId));
+    }
+
+    await tx
+      .update(gameDays)
+      .set({ version: sql`${gameDays.version} + 1` })
+      .where(eq(gameDays.id, gameDay.id));
+    return { ok: true, value: { gameNumber: current?.number ?? 1 } };
   });
   return result ?? { ok: false, error: "game_day_not_found" };
 }

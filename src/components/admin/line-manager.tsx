@@ -149,6 +149,14 @@ export function LineManager({ initial }: { initial: AdminGameDay }) {
               : { tone: "error", text: result.error },
           );
         }}
+        onTeamsSaved={(result, gameNumber) => {
+          if (result.gameDay) setGameDay(result.gameDay);
+          setMessage(
+            result.ok
+              ? { tone: "info", text: `Teams saved for game ${gameNumber}. Every phone shows them now.` }
+              : { tone: "error", text: result.error },
+          );
+        }}
         onUndo={(result, undone) => {
           if (result.gameDay) setGameDay(result.gameDay);
           setMessage(

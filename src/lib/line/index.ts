@@ -10,3 +10,4 @@ export * from "./admin";
 export * from "./court";
 export * from "./arrival";
 export * from "./game-size";
+export * from "./team-edit";

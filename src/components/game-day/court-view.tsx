@@ -135,7 +135,9 @@ export function CourtView({ court, highlight }: { court: PublicCourt; highlight:
             <p className="text-sm text-zinc-500">
               {current.tentative
                 ? `${source === "arrivals" ? `The first ${gameOneSize} to check in. ` : `Preview from RSVPs: game 1 is the first ${gameOneSize} to check in. `}${current.mode === "height" ? "Balanced by height." : "Picked at random."} Final sorting happens on the court.`
-                : "Winners stay on."}
+                : current.setByAdmin
+                  ? "Teams set by an admin. Winners stay on."
+                  : "Winners stay on."}
             </p>
           </div>
           <Matchup game={current} highlight={highlight} />

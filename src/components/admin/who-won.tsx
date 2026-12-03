@@ -5,6 +5,7 @@ import { recordWinnerAction, setFourOnFourAction, undoResultAction, type LineAct
 import { GameHistory, Matchup } from "@/components/game-day/court-view";
 import { formatHeight } from "@/components/game-day/format";
 import type { AdminGameDay } from "@/lib/game-day/admin-load";
+import { TeamEditor } from "./team-editor";
 
 const none = new Set<string>();
 
@@ -12,11 +13,13 @@ type WhoWonProps = {
   gameDay: AdminGameDay;
   onResult: (result: LineActionResult) => void;
   onUndo: (result: LineActionResult, undone: { number: number; winner: "A" | "B" | null }) => void;
+  onTeamsSaved: (result: LineActionResult, gameNumber: number) => void;
 };
 
 /** After each game, an admin taps the winner. Shows who's on now and who's up next. */
-export function WhoWon({ gameDay, onResult, onUndo }: WhoWonProps) {
+export function WhoWon({ gameDay, onResult, onUndo, onTeamsSaved }: WhoWonProps) {
   const [confirming, setConfirming] = useState<"A" | "B" | null>(null);
+  const [editing, setEditing] = useState(false);
   const [confirmingUndo, setConfirmingUndo] = useState(false);
   const [pending, startTransition] = useTransition();
   const { court } = gameDay;
@@ -46,13 +49,44 @@ export function WhoWon({ gameDay, onResult, onUndo }: WhoWonProps) {
       </div>
     ) : null;
 
+  const editor = (
+    <TeamEditor
+      gameDay={gameDay}
+      onCancel={() => setEditing(false)}
+      onSaved={(result, gameNumber) => {
+        if (result.ok) setEditing(false);
+        onTeamsSaved(result, gameNumber);
+      }}
+    />
+  );
+
   if (!game) {
+    if (editing) {
+      return (
+        <section className="flex flex-col gap-3 rounded-3xl border-2 border-orange-600 p-3" aria-labelledby="who-won-heading">
+          <h2 id="who-won-heading" className="px-1 text-xl font-bold">
+            Set game 1 teams
+          </h2>
+          {editor}
+        </section>
+      );
+    }
+    const canSetByHand = court.source === "arrivals" && court.here.length >= 2;
     return (
       <section className="flex flex-col gap-3 rounded-3xl border border-dashed border-zinc-300 p-4 text-zinc-600 dark:border-zinc-700 dark:text-zinc-400">
         {fourOnFourControl}
         {court.source === "arrivals"
           ? `Game 1 is the first ${gameDay.line.rosterSize} to check in: ${court.here.length} here so far. Teams and Who Won? appear at ${gameDay.line.rosterSize}.`
           : `Teams and the Who Won? button appear once ${gameDay.line.rosterSize} are in.`}
+        {canSetByHand ? (
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            className="h-12 rounded-2xl border-2 border-orange-600 font-semibold text-orange-700 dark:text-orange-400"
+          >
+            Set teams by hand
+          </button>
+        ) : null}
       </section>
     );
   }
@@ -74,6 +108,17 @@ export function WhoWon({ gameDay, onResult, onUndo }: WhoWonProps) {
     startTransition(async () => onUndo(await undoResultAction(gameDay.code, lastResult.number), undone));
   }
 
+  if (editing) {
+    return (
+      <section className="flex flex-col gap-3 rounded-3xl border-2 border-orange-600 p-3" aria-labelledby="who-won-heading">
+        <h2 id="who-won-heading" className="px-1 text-xl font-bold">
+          Edit teams · Game {game.number}
+        </h2>
+        {editor}
+      </section>
+    );
+  }
+
   return (
     <section className="flex flex-col gap-3 rounded-3xl border-2 border-orange-600 p-3" aria-labelledby="who-won-heading">
       <div className="px-1">
@@ -86,10 +131,22 @@ export function WhoWon({ gameDay, onResult, onUndo }: WhoWonProps) {
             ? `Preview from RSVPs. Who Won? unlocks once ${gameDay.line.rosterSize} have checked in; game 1 is the first ${gameDay.line.rosterSize} to arrive.`
             : game.tentative
               ? "Game 1 is saved with these teams when you tap the winner."
-              : "Winners stay on. The next team comes up."}
+              : game.setByAdmin
+                ? "Teams set by an admin. Winners stay on."
+                : "Winners stay on. The next team comes up."}
         </p>
       </div>
       <Matchup game={game} highlight={none} />
+      {canRecord && !confirming ? (
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => setEditing(true)}
+          className="h-12 rounded-2xl border-2 border-zinc-300 font-semibold active:bg-zinc-100 disabled:opacity-50 dark:border-zinc-600 dark:active:bg-zinc-800"
+        >
+          Edit teams
+        </button>
+      ) : null}
       {court.phase === "playing" && court.currentTeamSize !== null && court.teamSize !== court.currentTeamSize ? (
         <p className="rounded-2xl bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950/50 dark:text-amber-100">
           {hereCount} here now: the next game is {court.teamSize} on {court.teamSize}.

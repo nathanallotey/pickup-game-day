@@ -183,3 +183,94 @@ describe("4 on 4", () => {
     expect(await lineRows(code)).toEqual(rowsDuringGame2);
   });
 });
+
+describe("admin-set teams", () => {
+  async function entryIds(code: string, ...ns: number[]): Promise<string[]> {
+    const ids: string[] = [];
+    for (const n of ns) {
+      const { rows } = await database.db.query<{ id: string }>(
+        `select le.id from line_entries le join players p on p.id = le.player_id
+         join game_days gd on gd.id = le.game_day_id where gd.code = $1 and p.first_name = $2`,
+        [code, `P${n}`],
+      );
+      ids.push(rows[0].id);
+    }
+    return ids;
+  }
+  const short = (players: { name: string }[]) => players.map((p) => p.name.replace(" T.", ""));
+  const setTeams = (code: string, gameNumber: number, teamA: string[], teamB: string[]) =>
+    services.setTeams({ code, gameNumber, teamA, teamB, now: new Date() });
+
+  it("setting game 1's teams puts them on court; waiting players stay in arrival order", async () => {
+    const code = "20261210-MDYMCA";
+    await seedGameDay(database.db, code, 12); // P1..P12 here, in that order
+    const result = await setTeams(code, 1, await entryIds(code, 11, 12, 3, 4, 5), await entryIds(code, 6, 7, 8, 9, 10));
+    expect(result).toEqual({ ok: true, value: { gameNumber: 1 } });
+
+    const c = await court(code);
+    expect(c.phase).toBe("playing");
+    expect(c.current).toMatchObject({ number: 1, tentative: false, setByAdmin: true });
+    expect(short(c.current!.teamA)).toEqual(["P11", "P12", "P3", "P4", "P5"]);
+    expect(short(c.upNext)).toEqual(["P1", "P2"]); // not picked: still next, in arrival order
+  });
+
+  it("Who won? rotates from the admin's teams, and Undo keeps them (no going back to automatic teams)", async () => {
+    const code = "20261211-MDYMCA";
+    await seedGameDay(database.db, code, 12);
+    const teamA = await entryIds(code, 11, 12, 3, 4, 5);
+    const teamB = await entryIds(code, 6, 7, 8, 9, 10);
+    await setTeams(code, 1, teamA, teamB);
+    const game1 = await court(code);
+
+    expect((await record(code, 1, "A")).ok).toBe(true);
+    const game2 = await court(code);
+    expect(short(game2.current!.teamA)).toEqual(["P11", "P12", "P3", "P4", "P5"]); // winners stayed
+    expect(short(game2.current!.teamB).slice(0, 2)).toEqual(["P1", "P2"]); // the line came up
+
+    expect((await services.undoLastResult({ code, finishedGame: 1 })).ok).toBe(true);
+    expect(await court(code)).toEqual(game1);
+  });
+
+  it("swapping in a waiting player mid-session: the replaced player goes to the front of the line", async () => {
+    const code = "20261212-MDYMCA";
+    await seedGameDay(database.db, code, 13); // P11..P13 waiting
+    await record(code, 1, "A"); // game 2 on court
+    const before = await court(code);
+    const teamA = before.current!.teamA.map((p) => p.entryId);
+    const teamB = before.current!.teamB.map((p) => p.entryId);
+    const waiting = before.upNext[0].entryId;
+    const replaced = teamB[0];
+
+    expect((await setTeams(code, 2, teamA, [waiting, ...teamB.slice(1)])).ok).toBe(true);
+    const after = await court(code);
+    expect(after.current?.teamB.map((p) => p.entryId)).toEqual([waiting, ...teamB.slice(1)]);
+    expect(after.current?.setByAdmin).toBe(true);
+    expect(after.upNext[0].entryId).toBe(replaced);
+    expect(after.upNext.map((p) => p.entryId)).not.toContain(waiting);
+  });
+
+  it("moving players between teams keeps everyone on court", async () => {
+    const code = "20261213-MDYMCA";
+    await seedGameDay(database.db, code, 10);
+    await record(code, 1, "A");
+    const c = await court(code);
+    const a = c.current!.teamA.map((p) => p.entryId);
+    const b = c.current!.teamB.map((p) => p.entryId);
+    expect((await setTeams(code, 2, [b[0], ...a.slice(1)], [a[0], ...b.slice(1)])).ok).toBe(true);
+    const after = await court(code);
+    expect(after.current?.teamA[0].entryId).toBe(b[0]);
+    expect(after.upNext).toEqual([]);
+  });
+
+  it("guards: only players who are here, and a stale screen is refused", async () => {
+    const code = "20261214-MDYMCA";
+    await seedGameDay(database.db, code, 12, 10); // P11, P12 said Yes but aren't here
+    const notHere = await entryIds(code, 11);
+    expect(await setTeams(code, 1, [...notHere, ...(await entryIds(code, 2, 3))], await entryIds(code, 4, 5))).toEqual({
+      ok: false,
+      error: "not_here",
+    });
+    expect(await setTeams(code, 2, await entryIds(code, 1), await entryIds(code, 2))).toEqual({ ok: false, error: "stale" });
+    expect(await setTeams(code, 1, [], await entryIds(code, 2))).toEqual({ ok: false, error: "empty_team" });
+  });
+});

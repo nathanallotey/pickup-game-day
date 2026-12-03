@@ -34,7 +34,14 @@ export type RosterRow = {
 };
 
 /** A game of the day and who played on each side. */
-export type GameRow = { id: string; number: number; status: "playing" | "done"; winner: "A" | "B" | null; teamSize: number };
+export type GameRow = {
+  id: string;
+  number: number;
+  status: "playing" | "done";
+  winner: "A" | "B" | null;
+  teamSize: number;
+  teamsSetByAdmin?: boolean;
+};
 export type GamePlayerRow = { gameId: string; entryId: string; team: "A" | "B" };
 
 export type PublicTeamPlayer = { entryId: string; name: string; heightIn: number | null; isGuest: boolean };
@@ -60,7 +67,7 @@ export type PublicCourt = {
   /** Everyone here, first to arrive first. */
   here: PublicArrival[];
   /** The game on court now (or the tentative game 1). Null until 10 are in. */
-  current: (PublicGame & { tentative: boolean; mode: "height" | "random" | null }) | null;
+  current: (PublicGame & { tentative: boolean; mode: "height" | "random" | null; setByAdmin?: boolean }) | null;
   /** The next team waiting to play the winners. */
   upNext: PublicTeamPlayer[];
   /** Everyone waiting after Up Next, in order. */
@@ -334,6 +341,7 @@ function buildCourt({
         winner: null,
         tentative: false,
         mode: null,
+        setByAdmin: playing.teamsSetByAdmin ?? false,
       },
       upNext: queue.slice(0, sizeFromHere ?? playing.teamSize),
       restOfLine: queue.slice(sizeFromHere ?? playing.teamSize),

@@ -54,7 +54,14 @@ export async function loadGameDayState(code: string, viewerPlayerId: string | nu
     .where(eq(lineEntries.gameDayId, found.gameDay.id));
 
   const dayGames: GameRow[] = await db()
-    .select({ id: games.id, number: games.number, status: games.status, winner: games.winner, teamSize: games.teamSize })
+    .select({
+      id: games.id,
+      number: games.number,
+      status: games.status,
+      winner: games.winner,
+      teamSize: games.teamSize,
+      teamsSetByAdmin: games.teamsSetByAdmin,
+    })
     .from(games)
     .where(eq(games.gameDayId, found.gameDay.id));
   const dayGamePlayers: GamePlayerRow[] = dayGames.length

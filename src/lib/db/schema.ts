@@ -143,6 +143,8 @@ export const games = pgTable("games", {
   finishedAt: tstz("finished_at"),
   /** Set on a game created by a Who Won? tap: what that tap changed, so it can be undone. */
   undoSnapshot: jsonb("undo_snapshot").$type<UndoSnapshot>(),
+  /** An admin set or changed this game's teams by hand. */
+  teamsSetByAdmin: boolean("teams_set_by_admin").notNull().default(false),
   createdAt: createdAt(),
 });
 

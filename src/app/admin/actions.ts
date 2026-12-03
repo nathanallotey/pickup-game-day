@@ -5,7 +5,15 @@ import { getAdminSession } from "@/lib/auth";
 import { loadAdminGameDay, type AdminGameDay } from "@/lib/game-day/admin-load";
 import { removeFromLine, restoreToLine, type AdminLineServiceError } from "@/lib/services/admin-line";
 import { addWalkIn, setAttendance, type ArrivalError } from "@/lib/services/arrival";
-import { recordWinner, setFourOnFour, undoLastResult, type RecordWinnerError, type UndoError } from "@/lib/services/court";
+import {
+  recordWinner,
+  setFourOnFour,
+  setTeams,
+  undoLastResult,
+  type RecordWinnerError,
+  type SetTeamsError,
+  type UndoError,
+} from "@/lib/services/court";
 import { setPlayersCanCreateGames } from "@/lib/services/settings";
 import { sendAfter, sendEmail } from "@/lib/email/send";
 import { renderEmail } from "@/lib/email/templates";
@@ -147,6 +155,39 @@ export async function setFourOnFourAction(code: string, enabled: boolean): Promi
   const result = await setFourOnFour(input);
   const gameDay = (await loadAdminGameDay(input.code)) ?? undefined;
   if (!result.ok || !gameDay) return { ok: false, error: "We couldn't find that game day.", gameDay };
+  return { ok: true, gameDay };
+}
+
+const setTeamsErrors: Record<SetTeamsError, string> = {
+  game_day_not_found: "We couldn't find that game day.",
+  game_day_closed: "This game day is over or was canceled.",
+  stale: "The game changed while you were editing. Here's the latest.",
+  empty_team: "Each team needs at least one player.",
+  team_too_big: "A team can have at most 5 players.",
+  duplicate_player: "Someone is on both teams.",
+  not_here: "Everyone on a team has to be checked in. Mark them here first.",
+};
+
+const setTeamsSchema = z.object({
+  code: z.string().trim().min(10).max(40),
+  gameNumber: z.number().int().min(1).max(999),
+  teamA: z.array(z.uuid()).max(10),
+  teamB: z.array(z.uuid()).max(10),
+});
+
+/** Admin sets the teams by hand for game 1 or the game on court. */
+export async function setTeamsAction(
+  code: string,
+  gameNumber: number,
+  teamA: string[],
+  teamB: string[],
+): Promise<LineActionResult> {
+  if (!(await getAdminSession())) return notAdmin;
+  const input = setTeamsSchema.parse({ code, gameNumber, teamA, teamB });
+  const result = await setTeams({ ...input, now: new Date() });
+  const gameDay = (await loadAdminGameDay(input.code)) ?? undefined;
+  if (!result.ok) return { ok: false, error: setTeamsErrors[result.error], gameDay };
+  if (!gameDay) return { ok: false, error: setTeamsErrors.game_day_not_found };
   return { ok: true, gameDay };
 }
 

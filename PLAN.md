@@ -184,7 +184,7 @@ src/lib/services/        ← the ONLY code that writes game state
   game-day.ts            withGameDayLock(id, fn): BEGIN; SELECT … FOR UPDATE; load; fn; persist; version++; COMMIT
   rsvp.ts                sayYes, sayNo, addGuest… → returns events for emailing
   arrival.ts             checkIn (player, or host for their guest), setAttendance, addWalkIn
-  court.ts               startGame(teamSize), recordWinner
+  court.ts               startGame(teamSize), recordWinner, setTeams (admin picks teams)
 
 src/app/**/actions.ts    ← thin Server Actions: validate (zod) → identify caller → call service → after(sendEmails)
 ```
