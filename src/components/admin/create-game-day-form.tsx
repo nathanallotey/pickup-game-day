@@ -14,14 +14,16 @@ import {
   planDates,
 } from "@/lib/schedule/plan";
 import { formatGameDate, formatGameTime } from "@/lib/time";
+import { DEFAULT_TEAM_SIZE, type GameTeamSize } from "@/lib/line/constants";
 import { CopyLinkButton } from "./copy-link-button";
+import { GameTypePicker, VisibilityPicker } from "./game-options";
 
 export type LocationOption = { id: string; name: string; address: string; code: string; isDefault: boolean };
 
 type CreateGameDayFormProps = {
   locations: LocationOption[];
   today: string;
-  /** Admins manage game days afterward; players just get the links. */
+  /** Admins manage game days afterward; a player who creates one can run its court. */
   isAdmin: boolean;
 };
 
@@ -38,6 +40,8 @@ export function CreateGameDayForm({ locations, today, isAdmin }: CreateGameDayFo
   // Until the admin picks days themselves, the selected day follows the chosen date.
   const [weekdaysTouched, setWeekdaysTouched] = useState(false);
   const [weeks, setWeeks] = useState("4");
+  const [teamSize, setTeamSize] = useState<GameTeamSize>(DEFAULT_TEAM_SIZE);
+  const [isPublic, setIsPublic] = useState(false);
   const [result, setResult] = useState<CreateResult | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -72,6 +76,8 @@ export function CreateGameDayForm({ locations, today, isAdmin }: CreateGameDayFo
           startTime,
           recurring: recurring ? { weekdays, weeks: Number(weeks) } : null,
           location: locationId === NEW_LOCATION ? { newLocation } : { locationId },
+          teamSize,
+          isPublic,
         }),
       );
     });
@@ -98,10 +104,10 @@ export function CreateGameDayForm({ locations, today, isAdmin }: CreateGameDayFo
               <div className="grid grid-cols-2 gap-2">
                 <CopyLinkButton url={game.url} />
                 <Link
-                  href={isAdmin ? `/admin/g/${game.code}` : `/g/${game.code}`}
+                  href={`/admin/g/${game.code}`}
                   className="flex h-12 items-center justify-center rounded-2xl border-2 border-zinc-300 font-semibold dark:border-zinc-700"
                 >
-                  {isAdmin ? "Manage" : "Open"}
+                  {isAdmin ? "Manage" : "Run the court"}
                 </Link>
               </div>
             </li>
@@ -184,6 +190,10 @@ export function CreateGameDayForm({ locations, today, isAdmin }: CreateGameDayFo
           </Field>
         </fieldset>
       )}
+
+      <GameTypePicker value={teamSize} onChange={setTeamSize} />
+      <VisibilityPicker isPublic={isPublic} onChange={setIsPublic} />
+      <p className="-mt-3 text-sm text-zinc-500">RSVPs close 30 minutes before the start time.</p>
 
       <label className="flex min-h-12 items-center gap-3 text-base font-medium">
         <input type="checkbox" className="h-6 w-6 accent-orange-600" checked={recurring} onChange={(e) => setRecurring(e.target.checked)} />

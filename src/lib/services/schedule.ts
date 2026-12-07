@@ -3,6 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { Creator } from "@/lib/auth";
 import { db } from "@/lib/db/client";
 import { gameDays, gameSeries, locations } from "@/lib/db/schema";
+import type { GameTeamSize } from "@/lib/line/constants";
 import { rsvpClosesAt } from "@/lib/line/cutoff";
 import type { Result } from "@/lib/line/types";
 import { gameDayCode, planDates, startsAtFor } from "@/lib/schedule/plan";
@@ -14,6 +15,10 @@ export type CreateGameDaysInput = {
   startTime: string;
   recurring: { weekdays: number[]; weeks: number } | null;
   location: LocationChoice;
+  /** Game type: 3, 4 or 5 a side. */
+  teamSize: GameTeamSize;
+  /** Public game days are listed on /active-gamedays; private ones are link-only. */
+  isPublic: boolean;
   creator: Creator;
   now: Date;
 };
@@ -82,6 +87,8 @@ export async function createGameDays(input: CreateGameDaysInput): Promise<Result
         seq,
         startsAt: game.startsAt,
         rsvpClosesAt: rsvpClosesAt(game.startsAt),
+        teamSize: input.teamSize,
+        isPublic: input.isPublic,
         ...createdBy,
       });
       created.push({ code, startsAt: game.startsAt });

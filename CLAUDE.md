@@ -22,7 +22,7 @@ Web app for a pickup basketball group (~32 players). Players open a game day lin
 ## Product rules (summary of SPEC.md)
 
 **Game days**
-- Created by admins (owner + a few co-admins) with date, start time, location. Default location: M.D. Anderson YMCA, 705 Cavalcade St, Houston, TX 77009 (code `MDYMCA`).
+- Created by admins (owner + a few co-admins) with date, start time, location, **game type** (`game_days.team_size`: 3 on 3 needs 6, 4 on 4 needs 8, 5 on 5 needs 10; default 5) and **public/private** (`game_days.is_public`, default private). Admins can change game type and visibility later (`src/lib/services/game-day-settings.ts`; a new game type re-splits the line and may confirm/unconfirm). Public game days are listed on `/active-gamedays` while RSVPs are open. Default location: M.D. Anderson YMCA, 705 Cavalcade St, Houston, TX 77009 (code `MDYMCA`).
 - Code: `YYYYMMDD-LOCATIONCODE` using the Houston local date, e.g. `20261104-MDYMCA`. Admins type location codes. Same date + location again → `-02`, `-03` (first keeps its plain code, `-01` redirects to it) _(pending)_.
 - Recurring: any weekdays Mon–Sun + number of weeks; all game days are created up front.
 - Setting "players can create game days" exists, **off** at launch. Players must log in by magic link with their registered email to create one.
@@ -32,11 +32,12 @@ Web app for a pickup basketball group (~32 players). Players open a game day lin
 - First name, last name, US phone (required); email, height, weight, age (optional). With age, optional birth month + year.
 - Returning players recognized by phone or email; device remembered via signed cookie so they just tap Yes/No.
 - One +1 per player (guest first + last name required). The guest goes to the **end of the line at the moment they're added** (directly after the host if added at sign-up). Guest counts toward 10 and drops if the host drops _(pending)_.
-- RSVP Yes closes 11:59 PM Houston time the night before. After cutoff, Yes is blocked; No still works and still moves the line up.
+- RSVP Yes closes **30 minutes before the start time** (same-day RSVPs allowed). After cutoff, Yes is blocked; No still works and still moves the line up.
 - No player cap. No identity verification for RSVPs _(accepted risk)_.
 
 **RSVP line (before game day — tentative)**
 - Yes voters ranked by when they said Yes. First come, first priority.
+- Numbers below are for 5 on 5; everything scales with the game type (roster = 2 × team_size).
 - Live count everywhere, no refresh: "7 of 10. Need 3 more to confirm."
 - 10th Yes → game day **Confirmed**, tentative teams shown. Players 11+ are **Waiting**, in order.
 - Yes → No anytime. If they were in the first 10, next waiting person moves up automatically.
@@ -48,10 +49,11 @@ Web app for a pickup basketball group (~32 players). Players open a game day lin
 - Admins can add walk-ins (no RSVP) at any time, even after cutoff.
 
 **Teams**
-- 5 on 5, needs 10 present. With 8 or 9 present, admins may choose 4 on 4.
+- The game day's type (3/4/5 a side), needs 2 × that present. With enough for one size smaller (8–9 for 5 on 5, 6–7 for 4 on 4), admins may run the smaller game. No smaller game for 3 on 3.
 - Game 1: first 10 (or 8) arrivals. If ≥7 of them have height → sort tallest→shortest, snake draft (A, B, B, A, A, B…), missing heights = group average. Otherwise random.
 - Height and weight shown on rosters to everyone. **Age, birth month/year are stored but never shown or sent to the browser.**
-- After each game, an admin taps the winner. Winners stay on, no win limit.
+- During a game an admin (or the game day's creator) keeps score with +1/+2/+3/−1 (`games.score_a`/`score_b`); every phone shows it, and history shows final scores.
+- After each game, an admin (or the creator) taps the winner. Winners stay on, no win limit.
 - Next 5 (or 4) in the court queue play the winners. If not enough are waiting, they all go in and the remaining spots are filled at random from the losers.
 - Losers not pulled back in go to the end of the court queue **in random order**.
 - App shows who is up next; final sorting happens on the court.
@@ -80,10 +82,13 @@ Web app for a pickup basketball group (~32 players). Players open a game day lin
 - Game day creation rules (dates, codes, start times) are pure in `src/lib/schedule/plan.ts`; `src/lib/services/schedule.ts` writes them in one transaction, locking the location row while numbering -02/-03 codes.
 - Court (game day): pure rules in `src/lib/line/court.ts` build on Phase 3 `makeFirstTeams` / `rotate`. Game 1's tentative teams use a seeded draw (`tentativeTeams`) so every phone and the admin's first Who Won? tap agree. `src/lib/services/court.ts` `recordWinner` saves game 1 from those teams on the first tap, rotates, and guards double taps with `gameNumber`. Each tap stores an `undo_snapshot` on the game it creates; `undoLastResult` undoes only the most recent result (undoing game 1 returns to the tentative teams). The court line is **people who are here, in arrival order**: check-in sets `attendance = present`, `arrived_at` and `queue_key` to the arrival time; game 1 is the first 10 arrivals (`src/lib/line/arrival.ts` `gameOneFromArrivals`). Before check-in opens (and nobody's here) the page only shows an RSVP preview, and Who Won? is disabled.
 - Admin-set teams: admins can replace the teams of the game on court (or set game 1 by hand before the first Who Won? tap) with `setTeams` in `src/lib/services/court.ts`; rules in `src/lib/line/team-edit.ts` (`validateTeams`: only people who are here, no duplicates, 1 to rosterSize/2 per side, uneven allowed; `teamChanges`). Anyone taken off the court goes to the front of the line. The game gets `games.teams_set_by_admin = true`, and undoing game 1's result keeps admin-set teams instead of going back to the tentative draw.
-- Game size: `src/lib/line/game-size.ts` `nextTeamSize(hereCount, allowFourOnFour)` decides each game from who's here: 5 on 5 with 10+, 4 on 4 with 8–9 only after an admin taps "Run 4 on 4" (`game_days.allow_four_on_four`). Growing 4→5: winners add one from the front of the line; shrinking 5→4: a random winner sits out at the front of the line (`planNextGame` `winnersBenched`).
+- Game size: `src/lib/line/game-size.ts` `sizeRulesFor(teamSize)` turns the game type into `{ rosterSize, reducedRosterMin }` (services: `sizeRules(gameDay)` / `rosterSize(gameDay)` in `services/game-day.ts`; `app_settings.roster_size` is no longer used). `nextTeamSize(hereCount, allowFourOnFour, rules)` decides each game from who's here: full size with a full roster, one smaller only after an admin taps "Run N on N" (`game_days.allow_four_on_four`, kept as the column name for "allow one size smaller"). Growing 4→5: winners add one from the front of the line; shrinking 5→4: a random winner sits out at the front of the line (`planNextGame` `winnersBenched`).
 - Check-in services: `src/lib/services/arrival.ts` (`checkIn` for players inside the window, `setAttendance` and `addWalkIn` for admins any time, even after the RSVP cutoff). A no-show leaves the court line; marking them here again puts them at the back.
 - Admin line fixes are pure in `src/lib/line/admin.ts` (remove; put back in original spot). Saying No keeps `line_key` so a mistaken No can be restored.
-- No magic numbers: roster size (10), reduced minimum (8), team sizes (5/4), height threshold (7) come from `app_settings` / constants in `lib/line/constants.ts`.
+- No magic numbers: game types (`TEAM_SIZES`), default (`DEFAULT_TEAM_SIZE`), RSVP cutoff (`RSVP_CLOSES_MINUTES_BEFORE`), max score and the height threshold live in `lib/line/constants.ts`; roster sizes derive from the game day's `team_size`.
+- Score: pure rules in `src/lib/line/score.ts`; `setScore` in `services/court.ts`. Scoring game 1 before the first Who Won? tap saves game 1 on court from the tentative teams; undoing game 1 then keeps it on court (only a game 1 created by the tap itself, with no score and no admin-set teams, goes back to the tentative teams).
+- Court access: `getGameDayManager(code)` / `requireGameDayManager` in `src/lib/auth.ts` allow admins or the player who created the game day (by registered email). Creators get the court controls on `/admin/g/[code]` (Who Won?, score, teams, undo, smaller game) but not line fixes, attendance, walk-ins or game day settings; court Server Actions check `getGameDayManager`, everything else still `getAdminSession`. Creators may request a magic link even after "players can create" is turned off.
+- Public list: `src/lib/game-day/active-list.ts` selects only counts and game day fields, never names.
 
 ## Mobile-first UI conventions
 

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { forgetThisDevice, imHere, removePlusOne, setResponse, type ActionResult } from "@/app/g/[code]/actions";
 import type { GameDayState, Viewer } from "@/lib/game-day/public-state";
+import { gameTypeLabel } from "@/lib/line/game-size";
 import { formatGameDate, formatGameTime, formatShortDayTime } from "@/lib/time";
 import { CourtView } from "./court-view";
 import { GuestSheet } from "./guest-sheet";
@@ -68,7 +69,12 @@ export function GameDayLive({ initialState }: { initialState: GameDayState }) {
             <LiveBadge connection={connection} />
           </div>
           <h1 className="text-3xl font-bold tracking-tight">{formatGameDate(gameDay.startsAt)}</h1>
-          <p className="text-xl text-zinc-700 dark:text-zinc-300">{formatGameTime(gameDay.startsAt)}</p>
+          <p className="text-xl text-zinc-700 dark:text-zinc-300">
+            {formatGameTime(gameDay.startsAt)} · {gameTypeLabel(gameDay.teamSize)}
+          </p>
+          {active && gameDay.rsvpOpen ? (
+            <p className="text-sm text-zinc-500">RSVPs close {formatShortDayTime(gameDay.rsvpClosesAt)}</p>
+          ) : null}
           <a
             href={gameDay.location.mapsUrl}
             target="_blank"

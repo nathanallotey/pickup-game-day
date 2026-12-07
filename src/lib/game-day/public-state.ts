@@ -4,9 +4,9 @@
  * birth dates can't leak even by accident. Shared by the server and client.
  */
 import { arrivalOrder, canCheckIn, checkInWindow, gameOneFromArrivals } from "@/lib/line/arrival";
-import { FULL_TEAM_SIZE, REDUCED_ROSTER_MIN, ROSTER_SIZE } from "@/lib/line/constants";
+import { DEFAULT_TEAM_SIZE } from "@/lib/line/constants";
 import { courtQueue, tentativeTeams } from "@/lib/line/court";
-import { canOfferFourOnFour, nextTeamSize } from "@/lib/line/game-size";
+import { canOfferFourOnFour, nextTeamSize, reducedTeamSize, sizeRulesFor } from "@/lib/line/game-size";
 import { canSayYes } from "@/lib/line/cutoff";
 import { splitLine, type LineSplit, type RankedEntry } from "@/lib/line/order";
 
@@ -41,6 +41,8 @@ export type GameRow = {
   winner: "A" | "B" | null;
   teamSize: number;
   teamsSetByAdmin?: boolean;
+  scoreA?: number | null;
+  scoreB?: number | null;
 };
 export type GamePlayerRow = { gameId: string; entryId: string; team: "A" | "B" };
 
@@ -51,6 +53,9 @@ export type PublicGame = {
   teamA: PublicTeamPlayer[];
   teamB: PublicTeamPlayer[];
   winner: "A" | "B" | null;
+  /** Score kept by an admin or the creator; null if nobody kept score. */
+  scoreA: number | null;
+  scoreB: number | null;
 };
 
 export type PublicArrival = PublicTeamPlayer & { arrivedAt: string };
@@ -74,13 +79,17 @@ export type PublicCourt = {
   restOfLine: PublicTeamPlayer[];
   /** Finished games, newest first. */
   history: PublicGame[];
-  /** Players per side in the next game (or game 1): 5, or 4 for 4 on 4. */
+  /** The game day's game type: 3, 4 or 5 a side. */
+  gameTeamSize: number;
+  /** Players per side when running one size smaller (4 in a 5-on-5 game day), or null for 3 on 3. */
+  reducedTeamSize: number | null;
+  /** Players per side in the next game (or game 1): the game type, or one smaller while that's running. */
   teamSize: number;
   /** Players per side in the game on court now (null before games start). */
   currentTeamSize: number | null;
-  /** Admin turned on "Run 4 on 4" for this game day. */
+  /** Admin turned on "run one size smaller" (e.g. 4 on 4) for this game day. */
   allowFourOnFour: boolean;
-  /** 8 or 9 are here: admins may choose 4 on 4. */
+  /** Not enough for full size but enough for one smaller (8 or 9 for 5 on 5): admins may run it. */
   canOfferFourOnFour: boolean;
 };
 
@@ -101,6 +110,10 @@ export type PublicGameDay = {
   startsAt: string;
   rsvpClosesAt: string;
   rsvpOpen: boolean;
+  /** Game type: 3, 4 or 5 a side. */
+  teamSize: number;
+  /** Listed on /active-gamedays. */
+  isPublic: boolean;
   status: "scheduled" | "in_play" | "finished" | "canceled";
   location: { name: string; address: string; mapsUrl: string };
   rosterSize: number;
@@ -170,13 +183,14 @@ export type BuildInput = {
     status: PublicGameDay["status"];
     version: number;
     allowFourOnFour?: boolean;
+    /** Game type: 3, 4 or 5 a side (default 5). */
+    teamSize?: number;
+    isPublic?: boolean;
   };
   location: { name: string; address: string };
   rows: readonly RosterRow[];
   games?: readonly GameRow[];
   gamePlayers?: readonly GamePlayerRow[];
-  rosterSize?: number;
-  reducedRosterMin?: number;
   viewer: { id: string; firstName: string; lastName: string } | null;
   now: Date;
 };
@@ -187,11 +201,12 @@ export function buildGameDayState({
   rows,
   games = [],
   gamePlayers = [],
-  rosterSize = ROSTER_SIZE,
-  reducedRosterMin = REDUCED_ROSTER_MIN,
   viewer,
   now,
 }: BuildInput): GameDayState {
+  const gameTeamSize = gameDay.teamSize ?? DEFAULT_TEAM_SIZE;
+  const rules = sizeRulesFor(gameTeamSize);
+  const { rosterSize } = rules;
   const byId = new Map(rows.map((row) => [row.entryId, row]));
   const split = splitLine(
     rows.map((row) => ({
@@ -223,6 +238,8 @@ export function buildGameDayState({
     startsAt: gameDay.startsAt.toISOString(),
     rsvpClosesAt: gameDay.rsvpClosesAt.toISOString(),
     rsvpOpen: canSayYes(now, gameDay.rsvpClosesAt),
+    teamSize: gameTeamSize,
+    isPublic: gameDay.isPublic ?? false,
     status: gameDay.status,
     location: { name: location.name, address: location.address, mapsUrl: mapsUrl(location.name, location.address) },
     rosterSize,
@@ -240,7 +257,7 @@ export function buildGameDayState({
       split,
       games,
       gamePlayers,
-      rules: { rosterSize, reducedRosterMin },
+      rules,
       allowFourOnFour: gameDay.allowFourOnFour ?? false,
     }),
     version: gameDay.version,
@@ -307,8 +324,17 @@ function buildCourt({
   const history = games
     .filter((game) => game.status === "done")
     .sort((a, b) => b.number - a.number)
-    .map((game) => ({ number: game.number, teamA: side(game, "A", false), teamB: side(game, "B", false), winner: game.winner }));
+    .map((game) => ({
+      number: game.number,
+      teamA: side(game, "A", false),
+      teamB: side(game, "B", false),
+      winner: game.winner,
+      scoreA: game.scoreA ?? null,
+      scoreB: game.scoreB ?? null,
+    }));
   const sizes = {
+    gameTeamSize: rules.rosterSize / 2,
+    reducedTeamSize: reducedTeamSize(rules),
     allowFourOnFour,
     canOfferFourOnFour: canOfferFourOnFour(here.length, rules),
   };
@@ -339,6 +365,8 @@ function buildCourt({
         teamA: side(playing, "A", true),
         teamB: side(playing, "B", true),
         winner: null,
+        scoreA: playing.scoreA ?? null,
+        scoreB: playing.scoreB ?? null,
         tentative: false,
         mode: null,
         setByAdmin: playing.teamsSetByAdmin ?? false,
@@ -350,7 +378,7 @@ function buildCourt({
     };
   }
 
-  const teamSize = FULL_TEAM_SIZE;
+  const teamSize = rules.rosterSize / 2;
   const heights = (ids: readonly string[]) => ids.map((id) => ({ id, heightIn: byId.get(id)?.heightIn ?? null }));
 
   // Game day: once people start checking in (or the window opens), game 1 is the first 10 here.
@@ -367,7 +395,7 @@ function buildCourt({
       ...common,
       phase: "before",
       source: "arrivals",
-      current: { number: 1, teamA: players(teams.teamA), teamB: players(teams.teamB), winner: null, tentative: true, mode: teams.mode },
+      current: { number: 1, teamA: players(teams.teamA), teamB: players(teams.teamB), winner: null, scoreA: null, scoreB: null, tentative: true, mode: teams.mode },
       upNext: waiting.slice(0, gameOneSize),
       restOfLine: waiting.slice(gameOneSize),
       teamSize: gameOneSize,
@@ -385,7 +413,7 @@ function buildCourt({
     ...common,
     phase: "before",
     source: "rsvp",
-    current: { number: 1, teamA: players(teams.teamA), teamB: players(teams.teamB), winner: null, tentative: true, mode: teams.mode },
+    current: { number: 1, teamA: players(teams.teamA), teamB: players(teams.teamB), winner: null, scoreA: null, scoreB: null, tentative: true, mode: teams.mode },
     upNext: waiting.slice(0, teamSize),
     restOfLine: waiting.slice(teamSize),
     teamSize,

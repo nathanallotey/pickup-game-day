@@ -11,3 +11,4 @@ export * from "./court";
 export * from "./arrival";
 export * from "./game-size";
 export * from "./team-edit";
+export * from "./score";

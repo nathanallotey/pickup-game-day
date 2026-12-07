@@ -4,7 +4,7 @@ import { db } from "@/lib/db/client";
 import { gameDays, lineEntries, locations, players } from "@/lib/db/schema";
 import { splitLine } from "@/lib/line/order";
 import { normalizeGameDayCode } from "@/lib/services/game-day";
-import { getSettings } from "@/lib/services/settings";
+import { sizeRulesFor } from "@/lib/line/game-size";
 import { buildAdminLine, type AdminLine } from "./admin-view";
 import { loadGameDayState } from "./load-state";
 import type { PublicCourt, RosterRow } from "./public-state";
@@ -37,6 +37,9 @@ export type AdminGameDaySummary = {
   locationName: string;
   count: number;
   rosterSize: number;
+  /** Game type: 3, 4 or 5 a side. */
+  teamSize: number;
+  isPublic: boolean;
   isConfirmed: boolean;
   waiting: number;
 };
@@ -45,7 +48,7 @@ export type AdminGameDaySummary = {
 export async function listUpcomingGameDays(now: Date): Promise<AdminGameDaySummary[]> {
   const since = new Date(now.getTime() - 6 * 60 * 60_000);
   const days = await db()
-    .select({ id: gameDays.id, code: gameDays.code, startsAt: gameDays.startsAt, locationName: locations.name })
+    .select({ id: gameDays.id, code: gameDays.code, startsAt: gameDays.startsAt, teamSize: gameDays.teamSize, isPublic: gameDays.isPublic, locationName: locations.name })
     .from(gameDays)
     .innerJoin(locations, eq(locations.id, gameDays.locationId))
     .where(and(gte(gameDays.startsAt, since), ne(gameDays.status, "canceled")))
@@ -53,7 +56,6 @@ export async function listUpcomingGameDays(now: Date): Promise<AdminGameDaySumma
     .limit(120);
   if (days.length === 0) return [];
 
-  const { rosterSize } = await getSettings();
   const rows = await db()
     .select(rosterColumns)
     .from(lineEntries)
@@ -61,6 +63,7 @@ export async function listUpcomingGameDays(now: Date): Promise<AdminGameDaySumma
     .where(inArray(lineEntries.gameDayId, days.map((day) => day.id)));
 
   return days.map((day) => {
+    const { rosterSize } = sizeRulesFor(day.teamSize);
     const split = splitLine(
       rows
         .filter((r) => r.gameDayId === day.id)
@@ -73,16 +76,34 @@ export async function listUpcomingGameDays(now: Date): Promise<AdminGameDaySumma
       locationName: day.locationName,
       count: split.count,
       rosterSize,
+      teamSize: day.teamSize,
+      isPublic: day.isPublic,
       isConfirmed: split.isConfirmed,
       waiting: split.waiting.length,
     };
   });
 }
 
+/** Upcoming game days a player created, so they can get back to running the court. */
+export async function listGameDaysCreatedBy(playerId: string, now: Date): Promise<{ code: string; startsAt: string; locationName: string; teamSize: number }[]> {
+  const since = new Date(now.getTime() - 6 * 60 * 60_000);
+  const days = await db()
+    .select({ code: gameDays.code, startsAt: gameDays.startsAt, locationName: locations.name, teamSize: gameDays.teamSize })
+    .from(gameDays)
+    .innerJoin(locations, eq(locations.id, gameDays.locationId))
+    .where(and(eq(gameDays.createdByPlayerId, playerId), gte(gameDays.startsAt, since), ne(gameDays.status, "canceled")))
+    .orderBy(asc(gameDays.startsAt))
+    .limit(20);
+  return days.map((day) => ({ ...day, startsAt: day.startsAt.toISOString() }));
+}
+
 export type AdminGameDay = {
   code: string;
   startsAt: string;
   rsvpClosesAt: string;
+  /** Game type: 3, 4 or 5 a side. */
+  teamSize: number;
+  isPublic: boolean;
   location: { name: string; address: string };
   line: AdminLine;
   /** Teams, Up Next and today's results: the same view players see. */
@@ -98,6 +119,8 @@ export async function loadAdminGameDay(code: string): Promise<AdminGameDay | nul
       code: gameDays.code,
       startsAt: gameDays.startsAt,
       rsvpClosesAt: gameDays.rsvpClosesAt,
+      teamSize: gameDays.teamSize,
+      isPublic: gameDays.isPublic,
       locationName: locations.name,
       locationAddress: locations.address,
     })
@@ -107,7 +130,7 @@ export async function loadAdminGameDay(code: string): Promise<AdminGameDay | nul
     .limit(1);
   if (!day) return null;
 
-  const { rosterSize } = await getSettings();
+  const { rosterSize } = sizeRulesFor(day.teamSize);
   const rows: RosterRow[] = await db()
     .select(rosterColumns)
     .from(lineEntries)
@@ -132,6 +155,8 @@ export async function loadAdminGameDay(code: string): Promise<AdminGameDay | nul
     code: day.code,
     startsAt: day.startsAt.toISOString(),
     rsvpClosesAt: day.rsvpClosesAt.toISOString(),
+    teamSize: day.teamSize,
+    isPublic: day.isPublic,
     location: { name: day.locationName, address: day.locationAddress },
     line: buildAdminLine(rows, rosterSize),
     court: publicState.gameDay.court,

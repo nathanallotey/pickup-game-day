@@ -136,9 +136,19 @@ export function diffLine(
   afterEntries: readonly LineEntry[],
   rosterSize = ROSTER_SIZE,
 ): LineChange {
-  const before = splitLine(beforeEntries, rosterSize);
-  const after = splitLine(afterEntries, rosterSize);
+  return diffSplits(splitLine(beforeEntries, rosterSize), splitLine(afterEntries, rosterSize));
+}
 
+/**
+ * The game type changed (say 5 on 5 → 4 on 4): the same line, split at a new
+ * roster size. Shrinking can confirm the game day; growing can move people to
+ * waiting or unconfirm it. Nobody drops.
+ */
+export function diffRosterChange(entries: readonly LineEntry[], rosterBefore: number, rosterAfter: number): LineChange {
+  return diffSplits(splitLine(entries, rosterBefore), splitLine(entries, rosterAfter));
+}
+
+function diffSplits(before: LineSplit, after: LineSplit): LineChange {
   const afterIds = new Set(after.ranked.map((entry) => entry.id));
   const beforeInIds = new Set(before.inLine.map((entry) => entry.id));
   const beforeWaitingIds = new Set(before.waiting.map((entry) => entry.id));

@@ -4,7 +4,10 @@ import { useState, useTransition } from "react";
 import { recordWinnerAction, setFourOnFourAction, undoResultAction, type LineActionResult } from "@/app/admin/actions";
 import { GameHistory, Matchup } from "@/components/game-day/court-view";
 import { formatHeight } from "@/components/game-day/format";
+import { gameTypeLabel } from "@/lib/line/game-size";
+import { formatScore, scoreLeader } from "@/lib/line/score";
 import type { AdminGameDay } from "@/lib/game-day/admin-load";
+import { ScoreKeeper } from "./score-keeper";
 import { TeamEditor } from "./team-editor";
 
 const none = new Set<string>();
@@ -14,27 +17,35 @@ type WhoWonProps = {
   onResult: (result: LineActionResult) => void;
   onUndo: (result: LineActionResult, undone: { number: number; winner: "A" | "B" | null }) => void;
   onTeamsSaved: (result: LineActionResult, gameNumber: number) => void;
+  /** A score was saved (or failed, e.g. the game moved on): take the latest state. */
+  onScoreSaved: (result: LineActionResult) => void;
 };
 
 /** After each game, an admin taps the winner. Shows who's on now and who's up next. */
-export function WhoWon({ gameDay, onResult, onUndo, onTeamsSaved }: WhoWonProps) {
+export function WhoWon({ gameDay, onResult, onUndo, onTeamsSaved, onScoreSaved }: WhoWonProps) {
   const [confirming, setConfirming] = useState<"A" | "B" | null>(null);
   const [editing, setEditing] = useState(false);
   const [confirmingUndo, setConfirmingUndo] = useState(false);
+  const [scoreBusy, setScoreBusy] = useState(false);
   const [pending, startTransition] = useTransition();
   const { court } = gameDay;
   const game = court.current;
   const hereCount = court.here.length;
 
+  // Running one size smaller (4 on 4 in a 5-on-5 game day) while not enough are here for full size.
+  const full = court.gameTeamSize;
+  const smaller = court.reducedTeamSize;
+  const fullLabel = gameTypeLabel(full);
+  const smallerLabel = smaller === null ? "" : gameTypeLabel(smaller);
   const fourOnFourControl =
-    court.canOfferFourOnFour || court.allowFourOnFour ? (
+    smaller !== null && (court.canOfferFourOnFour || court.allowFourOnFour) ? (
       <div className="flex flex-col gap-2 rounded-2xl bg-zinc-100 p-3 dark:bg-zinc-800">
         <p className="text-sm">
           {court.allowFourOnFour
             ? hereCount >= gameDay.line.rosterSize
-              ? `4 on 4 is allowed, but ${hereCount} are here, so games are 5 on 5.`
-              : `Running 4 on 4 with ${hereCount} here. Games go back to 5 on 5 once ${gameDay.line.rosterSize} are here.`
-            : `${hereCount} here. Run 4 on 4 until ${gameDay.line.rosterSize} are here?`}
+              ? `${smallerLabel} is allowed, but ${hereCount} are here, so games are ${fullLabel}.`
+              : `Running ${smallerLabel} with ${hereCount} here. Games go back to ${fullLabel} once ${gameDay.line.rosterSize} are here.`
+            : `${hereCount} here. Run ${smallerLabel} until ${gameDay.line.rosterSize} are here?`}
         </p>
         <button
           type="button"
@@ -44,7 +55,7 @@ export function WhoWon({ gameDay, onResult, onUndo, onTeamsSaved }: WhoWonProps)
             court.allowFourOnFour ? "border-2 border-zinc-300 dark:border-zinc-600" : "bg-orange-600 text-white"
           }`}
         >
-          {court.allowFourOnFour ? "Stop 4 on 4" : "Run 4 on 4"}
+          {court.allowFourOnFour ? `Stop ${smallerLabel}` : `Run ${smallerLabel}`}
         </button>
       </div>
     ) : null;
@@ -124,7 +135,7 @@ export function WhoWon({ gameDay, onResult, onUndo, onTeamsSaved }: WhoWonProps)
       <div className="px-1">
         <h2 id="who-won-heading" className="text-xl font-bold">
           Game {game.number}: who won?
-          {(court.currentTeamSize ?? court.teamSize) === 4 ? <span className="ml-2 text-base font-semibold text-orange-600">4 on 4</span> : null}
+          <span className="ml-2 text-base font-semibold text-orange-600">{gameTypeLabel(court.currentTeamSize ?? court.teamSize)}</span>
         </h2>
         <p className="text-sm text-zinc-500">
           {!canRecord
@@ -147,6 +158,20 @@ export function WhoWon({ gameDay, onResult, onUndo, onTeamsSaved }: WhoWonProps)
           Edit teams
         </button>
       ) : null}
+      {canRecord && !confirming ? (
+        <ScoreKeeper
+          key={game.number}
+          code={gameDay.code}
+          gameNumber={game.number}
+          scoreA={game.scoreA}
+          scoreB={game.scoreB}
+          onBusyChange={setScoreBusy}
+          onSaved={(result) => {
+            if (!result.ok) setScoreBusy(false);
+            onScoreSaved(result);
+          }}
+        />
+      ) : null}
       {court.phase === "playing" && court.currentTeamSize !== null && court.teamSize !== court.currentTeamSize ? (
         <p className="rounded-2xl bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950/50 dark:text-amber-100">
           {hereCount} here now: the next game is {court.teamSize} on {court.teamSize}.
@@ -158,6 +183,14 @@ export function WhoWon({ gameDay, onResult, onUndo, onTeamsSaved }: WhoWonProps)
       {!canRecord ? null : confirming ? (
         <div className="flex flex-col gap-2 rounded-2xl bg-zinc-100 p-3 dark:bg-zinc-800" role="group" aria-label="Confirm winner">
           <p className="font-semibold">Team {confirming} won game {game.number}?</p>
+          {formatScore(game) ? (
+            <p className="text-sm">
+              Final score: Team A {game.scoreA}, Team B {game.scoreB}
+            </p>
+          ) : null}
+          {scoreLeader(game) !== null && scoreLeader(game) !== confirming ? (
+            <p className="text-sm text-amber-800 dark:text-amber-200">The score has Team {scoreLeader(game)} ahead. Check before you save.</p>
+          ) : null}
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
@@ -183,7 +216,7 @@ export function WhoWon({ gameDay, onResult, onUndo, onTeamsSaved }: WhoWonProps)
             <button
               key={side}
               type="button"
-              disabled={pending}
+              disabled={pending || scoreBusy}
               onClick={() => setConfirming(side)}
               className="h-14 rounded-2xl bg-orange-600 text-lg font-semibold text-white active:bg-orange-700 disabled:opacity-60"
             >
@@ -200,9 +233,7 @@ export function WhoWon({ gameDay, onResult, onUndo, onTeamsSaved }: WhoWonProps)
               Undo “Game {lastResult.number}: Team {lastResult.winner} won”?
             </p>
             <p className="text-sm">
-              {lastResult.number === 1
-                ? "Game 1 goes back to the original teams."
-                : `Game ${lastResult.number} goes back on court and the line returns to how it was.`}
+              {`Game ${lastResult.number} goes back to how it was before the tap, and so does the line.`}
             </p>
             <div className="grid grid-cols-2 gap-2">
               <button

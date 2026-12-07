@@ -1,4 +1,4 @@
-/** Players needed to confirm a game day and to run 5 on 5. */
+/** Players needed to confirm a 5-on-5 game day (the default game type). */
 export const ROSTER_SIZE = 10;
 
 /** With this many present (but fewer than ROSTER_SIZE), admins may run 4 on 4. */
@@ -14,9 +14,18 @@ export const REDUCED_TEAM_SIZE = 4;
 export const HEIGHT_BALANCE_NUMERATOR = 7;
 export const HEIGHT_BALANCE_DENOMINATOR = 10;
 
-/** RSVPs close at this Houston wall-clock time on the day before the game. */
-export const RSVP_CUTOFF_HOUR = 23;
-export const RSVP_CUTOFF_MINUTE = 59;
+/** RSVPs (new Yes votes) close this long before the start time. */
+export const RSVP_CLOSES_MINUTES_BEFORE = 30;
+
+/** Game types a game day can be: 3 on 3, 4 on 4, 5 on 5 (players per side). */
+export const TEAM_SIZES = [3, 4, 5] as const;
+export type GameTeamSize = (typeof TEAM_SIZES)[number];
+export const DEFAULT_TEAM_SIZE: GameTeamSize = 5;
+/** Smallest game: there's no "run one smaller" below 3 on 3. */
+export const MIN_TEAM_SIZE = 3;
+
+/** Highest score a game can record. */
+export const MAX_SCORE = 999;
 
 /** "I'm here" opens this long before tip-off (default; pending owner confirmation). */
 export const CHECK_IN_OPENS_MINUTES_BEFORE = 120;

@@ -1,8 +1,8 @@
 import "server-only";
 import { eq, sql } from "drizzle-orm";
 import { db, type Tx } from "@/lib/db/client";
-import { appSettings, gameDays, lineEntries } from "@/lib/db/schema";
-import { REDUCED_ROSTER_MIN, ROSTER_SIZE } from "@/lib/line/constants";
+import { gameDays, lineEntries } from "@/lib/db/schema";
+import { sizeRulesFor, type SizeRules } from "@/lib/line/game-size";
 import { planLineEmails } from "@/lib/email/plan";
 import { diffLine, type LineChange } from "@/lib/line/rsvp";
 import { queueLineEmails } from "./email-queue";
@@ -36,18 +36,14 @@ export async function withLockedGameDay<T>(
   });
 }
 
-/** Roster size (10) and the 4-on-4 minimum (8) from settings. */
-export async function sizeRules(tx: Tx): Promise<{ rosterSize: number; reducedRosterMin: number }> {
-  const [settings] = await tx
-    .select({ rosterSize: appSettings.rosterSize, reducedRosterMin: appSettings.reducedRosterMin })
-    .from(appSettings)
-    .limit(1);
-  return { rosterSize: settings?.rosterSize ?? ROSTER_SIZE, reducedRosterMin: settings?.reducedRosterMin ?? REDUCED_ROSTER_MIN };
+/** Roster size and the one-size-smaller minimum, from the game day's game type (3, 4 or 5 on a side). */
+export function sizeRules(gameDay: Pick<GameDayRow, "teamSize">): SizeRules {
+  return sizeRulesFor(gameDay.teamSize);
 }
 
-export async function rosterSize(tx: Tx): Promise<number> {
-  const [settings] = await tx.select({ rosterSize: appSettings.rosterSize }).from(appSettings).limit(1);
-  return settings?.rosterSize ?? ROSTER_SIZE;
+/** Players needed to confirm this game day: 6, 8 or 10. */
+export function rosterSize(gameDay: Pick<GameDayRow, "teamSize">): number {
+  return sizeRules(gameDay).rosterSize;
 }
 
 export type LoadedLine = {
@@ -124,7 +120,7 @@ export async function saveLine(
     }
   }
 
-  const roster = await rosterSize(tx);
+  const roster = rosterSize(gameDay);
   const change = diffLine(before.entries, after, roster);
   const plan = planLineEmails({
     change,

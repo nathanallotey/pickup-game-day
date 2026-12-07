@@ -51,7 +51,7 @@ export async function seedGameDay(db: PGlite, code: string, yes: number, here = 
   await db.query(
     `insert into game_days (code, location_id, local_date, starts_at, rsvp_closes_at)
      select $1, id, $2::date, ($2::date + time '18:30') at time zone 'America/Chicago',
-            (($2::date - 1) + time '23:59') at time zone 'America/Chicago'
+            ($2::date + time '18:00') at time zone 'America/Chicago'
      from locations where code = 'MDYMCA'`,
     [code, date],
   );

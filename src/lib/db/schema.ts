@@ -98,7 +98,11 @@ export const gameDays = pgTable("game_days", {
   isConfirmed: boolean("is_confirmed").notNull().default(false),
   confirmedEmailSentAt: tstz("confirmed_email_sent_at"),
   teamMode: teamMode("team_mode"),
-  /** Admin chose "Run 4 on 4": used when only 8 or 9 are here. */
+  /** Players per side: 3, 4 or 5 (needs 6, 8 or 10 to confirm). */
+  teamSize: smallint("team_size").notNull().default(5),
+  /** Listed on /active-gamedays while RSVPs are open. Private game days are link-only. */
+  isPublic: boolean("is_public").notNull().default(false),
+  /** Admin chose to run one size smaller (e.g. 4 on 4 in a 5-on-5 game day) when not enough are here. */
   allowFourOnFour: boolean("allow_four_on_four").notNull().default(false),
   version: integer("version").notNull().default(0),
   createdByAdminId: uuid("created_by_admin_id").references(() => admins.id, { onDelete: "set null" }),
@@ -145,6 +149,9 @@ export const games = pgTable("games", {
   undoSnapshot: jsonb("undo_snapshot").$type<UndoSnapshot>(),
   /** An admin set or changed this game's teams by hand. */
   teamsSetByAdmin: boolean("teams_set_by_admin").notNull().default(false),
+  /** Running score (null until someone keeps score). */
+  scoreA: smallint("score_a"),
+  scoreB: smallint("score_b"),
   createdAt: createdAt(),
 });
 

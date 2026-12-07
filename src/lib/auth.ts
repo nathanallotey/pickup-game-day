@@ -1,10 +1,11 @@
 import "server-only";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { db } from "@/lib/db/client";
-import { admins, players } from "@/lib/db/schema";
+import { admins, gameDays, players } from "@/lib/db/schema";
 import { appEnv, devSignedInEmail, isSupabaseAuthConfigured } from "@/lib/env";
+import { normalizeGameDayCode } from "@/lib/services/game-day";
 import { getSettings } from "@/lib/services/settings";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
@@ -107,12 +108,45 @@ export async function creatorFor(signedIn: SignedIn): Promise<Creator | null> {
   return player ? { kind: "player", ...player } : null;
 }
 
-/** Can this email ask for a magic link? Admins always; registered players only while the setting is on. */
+/**
+ * Who may run the court for one game day (Who Won?, score, teams, undo): any
+ * admin, or the player who created it, signed in with their registered email.
+ * Unlike creating game days, this doesn't depend on the players-can-create setting.
+ */
+export type GameDayManager =
+  | { kind: "admin"; adminId: string; email: string }
+  | { kind: "creator"; playerId: string; firstName: string };
+
+export async function getGameDayManager(code: string): Promise<GameDayManager | null> {
+  const signedIn = await getSignedIn();
+  if (!signedIn) return null;
+  const admin = await adminSessionFor(signedIn);
+  if (admin) return { kind: "admin", adminId: admin.adminId, email: admin.email };
+  const [creator] = await db()
+    .select({ playerId: players.id, firstName: players.firstName })
+    .from(gameDays)
+    .innerJoin(players, eq(players.id, gameDays.createdByPlayerId))
+    .where(and(eq(gameDays.code, normalizeGameDayCode(code)), eq(players.email, signedIn.email)))
+    .limit(1);
+  return creator ? { kind: "creator", ...creator } : null;
+}
+
+/** For the manage page: an admin or this game day's creator, or a redirect to sign in. */
+export async function requireGameDayManager(code: string, nextPath: string): Promise<GameDayManager> {
+  const manager = await getGameDayManager(code);
+  if (!manager) redirect(`/login?next=${encodeURIComponent(nextPath)}`);
+  return manager;
+}
+
+/** Can this email ask for a magic link? Admins always; registered players while the setting is on, or if they created a game day. */
 export async function mayRequestMagicLink(email: string): Promise<boolean> {
   if (await isAdminEmail(email)) return true;
-  if (!(await getSettings()).playersCanCreateGames) return false;
   const [player] = await db().select({ id: players.id }).from(players).where(eq(players.email, email)).limit(1);
-  return Boolean(player);
+  if (!player) return false;
+  if ((await getSettings()).playersCanCreateGames) return true;
+  // A player who created a game day can still sign in to run its court after the setting is turned off.
+  const [created] = await db().select({ id: gameDays.id }).from(gameDays).where(eq(gameDays.createdByPlayerId, player.id)).limit(1);
+  return Boolean(created);
 }
 
 /** Only allow same-site relative redirects after sign-in. */

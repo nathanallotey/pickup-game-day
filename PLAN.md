@@ -100,9 +100,11 @@ All tables: `id uuid pk default gen_random_uuid()`, `created_at timestamptz defa
 | location_id | uuid → locations | |
 | series_id | uuid null → game_series | |
 | starts_at | timestamptz | |
-| rsvp_closes_at | timestamptz | 11:59 PM America/Chicago the day before, computed at insert |
+| rsvp_closes_at | timestamptz | 30 minutes before starts_at, computed at insert (was 11:59 PM the night before until migration 7) |
+| team_size | smallint 3–5, default 5 | game type: 3 on 3 (needs 6), 4 on 4 (needs 8), 5 on 5 (needs 10); admins can change it |
+| is_public | boolean, default false | public game days are listed on `/active-gamedays` while RSVPs are open |
 | status | enum `scheduled \| in_play \| finished \| canceled` | |
-| is_confirmed | boolean | true while the RSVP line has ≥ 10; flips back to false if a drop leaves fewer than 10 |
+| is_confirmed | boolean | true while the RSVP line has ≥ 2 × team_size; flips back to false if a drop (or a bigger game type) leaves fewer |
 | confirmed_email_sent_at | timestamptz null | the "confirmed" email goes out only the first time it becomes Confirmed (see open question B) |
 | team_mode | enum `height \| random` null | decided when game 1 teams are built |
 | version | integer default 0 | bumped on every write; Realtime listens to this row |
@@ -137,8 +139,9 @@ Indexes: unique `(game_day_id, player_id)` where player_id not null; unique `(ho
 | game_day_id | uuid | |
 | number | smallint | 1, 2, 3… unique per game day |
 | status | enum `playing \| done` | created when an admin taps "Start game" |
-| team_size | smallint | 5, or 4 when an admin picks 4 on 4 |
+| team_size | smallint | the game type, or one smaller when an admin runs a smaller game |
 | winner | enum `A \| B` null | |
+| score_a, score_b | smallint null 0–999 | running score kept by an admin or the game day's creator |
 | started_at, finished_at | timestamptz null | |
 
 ### `game_players`
@@ -208,7 +211,8 @@ Mobile-first; everything a player needs is on **one page**: the game day link.
 | `/auth/callback` | — | Supabase code exchange. Allows emails in `admins`; allows registered players' emails only when `players_can_create_games` is on (and links `auth_user_id`) |
 | `/new` | admins (or logged-in players when setting on) | Date, start time, location (default MDYMCA), recurring: any weekdays Mon–Sun + number of weeks, preview of codes before creating |
 | `/admin` | admins | Game day list |
-| `/admin/g/[code]` | admins | Court mode: attendance checklist (present / no-show for every Yes), add walk-in, start game (5 on 5, or 4 on 4 when 8–9 present), **tap winning team**, up next, cancel day |
+| `/active-gamedays` | anyone | Public game days still taking RSVPs: date, time, game type, location, "7 of 10". No player data |
+| `/admin/g/[code]` | admins, and the player who created it (court controls only) | Game type / public-private (admins), score keeping, Court mode: attendance checklist (present / no-show for every Yes), add walk-in, start game (5 on 5, or 4 on 4 when 8–9 present), **tap winning team**, up next, cancel day |
 | `/admin/settings` | owner/admins | Co-admins, locations, "Players can create game days" toggle |
 
 `src/proxy.ts` (Next 16's name for middleware) refreshes the Supabase session and guards `/admin/*` and `/new`.

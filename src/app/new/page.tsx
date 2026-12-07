@@ -7,7 +7,10 @@ import { CreateGameDayForm } from "@/components/admin/create-game-day-form";
 import { PageSkeleton } from "@/components/admin/page-skeleton";
 import { getCreator, getSignedIn } from "@/lib/auth";
 import { houstonToday } from "@/lib/schedule/plan";
+import { listGameDaysCreatedBy } from "@/lib/game-day/admin-load";
+import { gameTypeLabel } from "@/lib/line/game-size";
 import { listLocations } from "@/lib/services/schedule";
+import { formatGameDate, formatGameTime } from "@/lib/time";
 
 export const metadata: Metadata = { title: "New game day · PickUp Game Day" };
 
@@ -38,12 +41,37 @@ async function NewGameDay() {
   }
 
   const locations = await listLocations();
+  const mine = creator.kind === "player" ? await listGameDaysCreatedBy(creator.playerId, new Date()) : [];
   const email = creator.kind === "admin" ? creator.email : creator.firstName;
   return (
     <>
       <AdminHeader email={email} current="new" isAdmin={creator.kind === "admin"} />
       <h1 className="text-2xl font-bold">New game day</h1>
       <CreateGameDayForm locations={locations} today={houstonToday(new Date())} isAdmin={creator.kind === "admin"} />
+      {mine.length > 0 ? (
+        <section className="flex flex-col gap-2" aria-labelledby="mine-heading">
+          <h2 id="mine-heading" className="px-1 text-lg font-bold">
+            Your game days
+          </h2>
+          <ul className="divide-y divide-zinc-200 overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900">
+            {mine.map((day) => (
+              <li key={day.code} className="flex min-h-14 items-center justify-between gap-3 px-3 py-2">
+                <span className="min-w-0">
+                  <span className="block font-medium">
+                    {formatGameDate(day.startsAt)} · {formatGameTime(day.startsAt)}
+                  </span>
+                  <span className="block truncate text-sm text-zinc-500">
+                    {gameTypeLabel(day.teamSize)} · {day.locationName}
+                  </span>
+                </span>
+                <Link href={`/admin/g/${day.code}`} className="shrink-0 font-semibold text-orange-600">
+                  Run the court →
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </>
   );
 }

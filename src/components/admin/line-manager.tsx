@@ -5,10 +5,16 @@ import { removeEntryAction, restoreEntryAction, setAttendanceAction, type LineAc
 import type { AdminEntry } from "@/lib/game-day/admin-view";
 import type { AdminGameDay } from "@/lib/game-day/admin-load";
 import { formatGameTime } from "@/lib/time";
+import { GameDaySettings } from "./game-day-settings";
 import { WalkInForm } from "./walk-in-form";
 import { WhoWon } from "./who-won";
 
-export function LineManager({ initial }: { initial: AdminGameDay }) {
+/**
+ * The manage page. Admins get everything. The player who created the game day
+ * ("creator") runs the court only: Who Won?, score, teams; no line fixes,
+ * attendance, walk-ins or game day settings.
+ */
+export function LineManager({ initial, role = "admin" }: { initial: AdminGameDay; role?: "admin" | "creator" }) {
   const [gameDay, setGameDay] = useState(initial);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: "error" | "info"; text: string } | null>(null);
@@ -136,16 +142,27 @@ export function LineManager({ initial }: { initial: AdminGameDay }) {
     </section>
   );
 
+  const isAdmin = role === "admin";
+
   return (
     <div className="flex flex-col gap-5">
+      <GameDaySettings
+        gameDay={gameDay}
+        readOnly={!isAdmin}
+        onResult={(result, summary) => {
+          if (result.gameDay) setGameDay(result.gameDay);
+          setMessage(result.ok ? { tone: "info", text: summary } : { tone: "error", text: result.error });
+        }}
+      />
       <WhoWon
         gameDay={gameDay}
         onResult={(result) => {
           if (result.gameDay) setGameDay(result.gameDay);
           const finished = result.ok ? result.gameDay.court.history[0] : undefined;
+          const score = finished && finished.scoreA !== null && finished.scoreB !== null ? ` ${finished.scoreA}–${finished.scoreB}` : "";
           setMessage(
             result.ok
-              ? { tone: "info", text: finished ? `Game ${finished.number}: Team ${finished.winner} won. Game ${finished.number + 1} is on.` : "Saved." }
+              ? { tone: "info", text: finished ? `Game ${finished.number}: Team ${finished.winner} won${score}. Game ${finished.number + 1} is on.` : "Saved." }
               : { tone: "error", text: result.error },
           );
         }}
@@ -156,6 +173,10 @@ export function LineManager({ initial }: { initial: AdminGameDay }) {
               ? { tone: "info", text: `Teams saved for game ${gameNumber}. Every phone shows them now.` }
               : { tone: "error", text: result.error },
           );
+        }}
+        onScoreSaved={(result) => {
+          if (result.gameDay) setGameDay(result.gameDay);
+          if (!result.ok) setMessage({ tone: "error", text: result.error });
         }}
         onUndo={(result, undone) => {
           if (result.gameDay) setGameDay(result.gameDay);
@@ -177,21 +198,31 @@ export function LineManager({ initial }: { initial: AdminGameDay }) {
           {message.text}
         </p>
       ) : null}
-      <p className="px-1 text-sm text-zinc-500">
-        Attendance: {line.inLine.concat(line.waiting).filter((e) => e.attendance === "present").length} here. Players tap
-        I&apos;m here from 2 hours before tip-off; first to arrive plays first. Mark people here if they can&apos;t tap.
-      </p>
-      {list("In", line.inLine, "Nobody yet.", "Removing someone moves the next waiting player up. Their +1 goes too.")}
-      {list("Waiting", line.waiting, "Nobody waiting.")}
-      {list("Said no / removed", line.out, "Nobody.", "Put back returns them to the spot they had when they first said Yes.")}
-      <WalkInForm
-        code={gameDay.code}
-        candidates={gameDay.walkInCandidates}
-        onResult={(result, name) => {
-          if (result.gameDay) setGameDay(result.gameDay);
-          setMessage(result.ok ? { tone: "info", text: `${name} added as a walk-in and marked here.` } : { tone: "error", text: result.error });
-        }}
-      />
+      {!isAdmin ? (
+        <p className="px-1 text-sm text-zinc-500">
+          {line.inLine.concat(line.waiting).filter((e) => e.attendance === "present").length} here. Players tap I&apos;m here when they
+          arrive; an admin can fix attendance and add walk-ins.
+        </p>
+      ) : null}
+      {isAdmin ? (
+        <>
+          <p className="px-1 text-sm text-zinc-500">
+            Attendance: {line.inLine.concat(line.waiting).filter((e) => e.attendance === "present").length} here. Players tap
+            I&apos;m here from 2 hours before tip-off; first to arrive plays first. Mark people here if they can&apos;t tap.
+          </p>
+          {list("In", line.inLine, "Nobody yet.", "Removing someone moves the next waiting player up. Their +1 goes too.")}
+          {list("Waiting", line.waiting, "Nobody waiting.")}
+          {list("Said no / removed", line.out, "Nobody.", "Put back returns them to the spot they had when they first said Yes.")}
+          <WalkInForm
+            code={gameDay.code}
+            candidates={gameDay.walkInCandidates}
+            onResult={(result, name) => {
+              if (result.gameDay) setGameDay(result.gameDay);
+              setMessage(result.ok ? { tone: "info", text: `${name} added as a walk-in and marked here.` } : { tone: "error", text: result.error });
+            }}
+          />
+        </>
+      ) : null}
     </div>
   );
 }

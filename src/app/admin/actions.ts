@@ -1,19 +1,22 @@
 "use server";
 
 import { z } from "zod";
-import { getAdminSession } from "@/lib/auth";
+import { getAdminSession, getGameDayManager, type GameDayManager } from "@/lib/auth";
 import { loadAdminGameDay, type AdminGameDay } from "@/lib/game-day/admin-load";
 import { removeFromLine, restoreToLine, type AdminLineServiceError } from "@/lib/services/admin-line";
 import { addWalkIn, setAttendance, type ArrivalError } from "@/lib/services/arrival";
 import {
   recordWinner,
   setFourOnFour,
+  setScore,
   setTeams,
   undoLastResult,
   type RecordWinnerError,
+  type SetScoreError,
   type SetTeamsError,
   type UndoError,
 } from "@/lib/services/court";
+import { updateGameDaySettings, type UpdateGameDayError } from "@/lib/services/game-day-settings";
 import { setPlayersCanCreateGames } from "@/lib/services/settings";
 import { sendAfter, sendEmail } from "@/lib/email/send";
 import { renderEmail } from "@/lib/email/templates";
@@ -23,6 +26,8 @@ import { sampleEmailGameDay } from "@/lib/email/sample";
 export type LineActionResult = { ok: true; gameDay: AdminGameDay } | { ok: false; error: string; gameDay?: AdminGameDay };
 
 const notAdmin = { ok: false as const, error: "Sign in as an admin to do that." };
+const notManager = { ok: false as const, error: "Sign in as an admin, or as the player who created this game day, to do that." };
+const codeSchema = z.string().trim().min(10).max(40);
 const idsSchema = z.object({ code: z.string().trim().min(10).max(40), entryId: z.uuid() });
 
 const lineErrors: Record<AdminLineServiceError, string> = {
@@ -47,6 +52,16 @@ async function lineAction(
 }
 
 /** Take a player (or a +1) off the line. Their +1 goes too. */
+/**
+ * The fresh manage-page state for whoever is running the court. Creators get
+ * the same view minus the walk-in picker (it lists every registered player).
+ */
+async function loadFor(manager: GameDayManager | null, code: string): Promise<AdminGameDay | undefined> {
+  const gameDay = await loadAdminGameDay(code);
+  if (!gameDay) return undefined;
+  return manager?.kind === "admin" ? gameDay : { ...gameDay, walkInCandidates: [] };
+}
+
 export async function removeEntryAction(code: string, entryId: string): Promise<LineActionResult> {
   return lineAction({ code, entryId }, removeFromLine);
 }
@@ -58,7 +73,7 @@ export async function restoreEntryAction(code: string, entryId: string): Promise
 
 const winnerErrors: Record<RecordWinnerError, string> = {
   game_day_not_found: "We couldn't find that game day.",
-  not_enough_here: "Game 1 starts once 10 have checked in.",
+  not_enough_here: "Game 1 starts once enough players have checked in.",
   stale: "That game was already recorded. Here's the latest.",
   game_day_closed: "This game day is over or was canceled.",
 };
@@ -71,10 +86,11 @@ const winnerSchema = z.object({
 
 /** Who won? Winners stay on; the next 5 come up; other losers go to the end of the line. */
 export async function recordWinnerAction(code: string, gameNumber: number, winner: "A" | "B"): Promise<LineActionResult> {
-  if (!(await getAdminSession())) return notAdmin;
   const input = winnerSchema.parse({ code, gameNumber, winner });
+  const manager = await getGameDayManager(input.code);
+  if (!manager) return notManager;
   const result = await recordWinner({ ...input, now: new Date(), rng: Math.random });
-  const gameDay = (await loadAdminGameDay(input.code)) ?? undefined;
+  const gameDay = await loadFor(manager, input.code);
   if (!result.ok) return { ok: false, error: winnerErrors[result.error], gameDay };
   if (!gameDay) return { ok: false, error: winnerErrors.game_day_not_found };
   return { ok: true, gameDay };
@@ -88,12 +104,11 @@ const undoErrors: Record<UndoError, string> = {
 
 /** Undo the most recent Who Won? tap. */
 export async function undoResultAction(code: string, finishedGame: number): Promise<LineActionResult> {
-  if (!(await getAdminSession())) return notAdmin;
-  const input = z
-    .object({ code: z.string().trim().min(10).max(40), finishedGame: z.number().int().min(1).max(999) })
-    .parse({ code, finishedGame });
+  const input = z.object({ code: codeSchema, finishedGame: z.number().int().min(1).max(999) }).parse({ code, finishedGame });
+  const manager = await getGameDayManager(input.code);
+  if (!manager) return notManager;
   const result = await undoLastResult(input);
-  const gameDay = (await loadAdminGameDay(input.code)) ?? undefined;
+  const gameDay = await loadFor(manager, input.code);
   if (!result.ok) return { ok: false, error: undoErrors[result.error], gameDay };
   if (!gameDay) return { ok: false, error: undoErrors.game_day_not_found };
   return { ok: true, gameDay };
@@ -148,12 +163,13 @@ export async function addWalkInAction(code: string, who: unknown): Promise<LineA
   return { ok: true, gameDay };
 }
 
-/** "Run 4 on 4" when only 8 or 9 are here. With 10+ here games are 5 on 5 regardless. */
+/** Run one size smaller (4 on 4 in a 5-on-5 game day) while not enough are here for full size. */
 export async function setFourOnFourAction(code: string, enabled: boolean): Promise<LineActionResult> {
-  if (!(await getAdminSession())) return notAdmin;
-  const input = z.object({ code: z.string().trim().min(10).max(40), enabled: z.boolean() }).parse({ code, enabled });
+  const input = z.object({ code: codeSchema, enabled: z.boolean() }).parse({ code, enabled });
+  const manager = await getGameDayManager(input.code);
+  if (!manager) return notManager;
   const result = await setFourOnFour(input);
-  const gameDay = (await loadAdminGameDay(input.code)) ?? undefined;
+  const gameDay = await loadFor(manager, input.code);
   if (!result.ok || !gameDay) return { ok: false, error: "We couldn't find that game day.", gameDay };
   return { ok: true, gameDay };
 }
@@ -163,7 +179,7 @@ const setTeamsErrors: Record<SetTeamsError, string> = {
   game_day_closed: "This game day is over or was canceled.",
   stale: "The game changed while you were editing. Here's the latest.",
   empty_team: "Each team needs at least one player.",
-  team_too_big: "A team can have at most 5 players.",
+  team_too_big: "Too many players on a team for this game type.",
   duplicate_player: "Someone is on both teams.",
   not_here: "Everyone on a team has to be checked in. Mark them here first.",
 };
@@ -182,12 +198,65 @@ export async function setTeamsAction(
   teamA: string[],
   teamB: string[],
 ): Promise<LineActionResult> {
-  if (!(await getAdminSession())) return notAdmin;
   const input = setTeamsSchema.parse({ code, gameNumber, teamA, teamB });
+  const manager = await getGameDayManager(input.code);
+  if (!manager) return notManager;
   const result = await setTeams({ ...input, now: new Date() });
-  const gameDay = (await loadAdminGameDay(input.code)) ?? undefined;
+  const gameDay = await loadFor(manager, input.code);
   if (!result.ok) return { ok: false, error: setTeamsErrors[result.error], gameDay };
   if (!gameDay) return { ok: false, error: setTeamsErrors.game_day_not_found };
+  return { ok: true, gameDay };
+}
+
+const scoreErrors: Record<SetScoreError, string> = {
+  game_day_not_found: "We couldn't find that game day.",
+  game_day_closed: "This game day is over or was canceled.",
+  stale: "That game already finished. Here's the latest.",
+  not_enough_here: "Game 1 starts once enough players have checked in.",
+  invalid_score: "Scores are whole numbers from 0 to 999.",
+};
+
+const scoreSchema = z.object({
+  code: codeSchema,
+  gameNumber: z.number().int().min(1).max(999),
+  scoreA: z.number().int().min(0).max(999),
+  scoreB: z.number().int().min(0).max(999),
+});
+
+/** Keep score for the game on court. Admins, or the player who created the game day. */
+export async function setScoreAction(code: string, gameNumber: number, scoreA: number, scoreB: number): Promise<LineActionResult> {
+  const parsed = scoreSchema.safeParse({ code, gameNumber, scoreA, scoreB });
+  if (!parsed.success) return { ok: false, error: scoreErrors.invalid_score };
+  const manager = await getGameDayManager(parsed.data.code);
+  if (!manager) return notManager;
+  const result = await setScore({ ...parsed.data, now: new Date() });
+  const gameDay = await loadFor(manager, parsed.data.code);
+  if (!result.ok) return { ok: false, error: scoreErrors[result.error], gameDay };
+  if (!gameDay) return { ok: false, error: scoreErrors.game_day_not_found };
+  return { ok: true, gameDay };
+}
+
+const updateErrors: Record<UpdateGameDayError, string> = {
+  game_day_not_found: "We couldn't find that game day.",
+  game_day_closed: "This game day is over or was canceled.",
+};
+
+const updateSchema = z.object({
+  code: codeSchema,
+  teamSize: z.union([z.literal(3), z.literal(4), z.literal(5)]),
+  isPublic: z.boolean(),
+});
+
+/** Admin changes the game type (3, 4 or 5 on a side) or whether the game day is public. */
+export async function updateGameDayAction(code: string, teamSize: number, isPublic: boolean): Promise<LineActionResult> {
+  if (!(await getAdminSession())) return notAdmin;
+  const parsed = updateSchema.safeParse({ code, teamSize, isPublic });
+  if (!parsed.success) return { ok: false, error: "Pick 3 on 3, 4 on 4 or 5 on 5." };
+  const result = await updateGameDaySettings({ ...parsed.data, now: new Date() });
+  sendAfter(result);
+  const gameDay = (await loadAdminGameDay(parsed.data.code)) ?? undefined;
+  if (!result.ok) return { ok: false, error: updateErrors[result.error], gameDay };
+  if (!gameDay) return { ok: false, error: updateErrors.game_day_not_found };
   return { ok: true, gameDay };
 }
 

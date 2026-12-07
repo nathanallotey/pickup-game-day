@@ -6,8 +6,6 @@ import { formatHeight } from "@/components/game-day/format";
 import type { AdminGameDay } from "@/lib/game-day/admin-load";
 import type { PublicTeamPlayer } from "@/lib/game-day/public-state";
 
-const MAX_PER_TEAM = 5;
-
 type TeamEditorProps = {
   gameDay: AdminGameDay;
   onSaved: (result: LineActionResult, gameNumber: number) => void;
@@ -23,6 +21,8 @@ type Spot = "A" | "B" | "bench";
 export function TeamEditor({ gameDay, onSaved, onCancel }: TeamEditorProps) {
   const { court } = gameDay;
   const game = court.current;
+  // Up to the game type's size a side (5 for 5 on 5).
+  const MAX_PER_TEAM = court.gameTeamSize;
   const gameNumber = game?.number ?? 1;
 
   // Everyone who could be on a team: the current teams, then the line (in order), then anyone else here.

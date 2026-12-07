@@ -5,6 +5,8 @@ import { gameDays, gamePlayers, games, lineEntries, players, type UndoSnapshot }
 
 import { arrivalOrder, gameOneFromArrivals } from "@/lib/line/arrival";
 import { courtQueue, planNextGame, tentativeTeams } from "@/lib/line/court";
+import { validateScore, type ScoreError } from "@/lib/line/score";
+import type { FirstTeams } from "@/lib/line/teams";
 import { nextTeamSize } from "@/lib/line/game-size";
 import { teamChanges, validateTeams, type TeamEditError } from "@/lib/line/team-edit";
 import { splitLine } from "@/lib/line/order";
@@ -37,7 +39,7 @@ export async function recordWinner(input: {
     if (gameDay.status === "canceled" || gameDay.status === "finished") return { ok: false, error: "game_day_closed" };
 
     const line = await loadLine(tx, gameDay.id);
-    const rules = await sizeRules(tx);
+    const rules = sizeRules(gameDay);
     const split = splitLine(line.entries, rules.rosterSize);
     const onLine = new Set(split.ranked.map((entry) => entry.id));
     // Only people who are here play: on the line, checked in / marked present.
@@ -57,19 +59,10 @@ export async function recordWinner(input: {
       // First result of the day: save game 1 as the teams everyone saw: the first 10 to arrive.
       if (dayGames.length > 0) return { ok: false, error: "stale" };
       if (input.gameNumber !== 1) return { ok: false, error: "stale" };
-      if (sizeFromHere === null) return { ok: false, error: "not_enough_here" };
-      teamSize = sizeFromHere;
-      const gameOne = gameOneFromArrivals(
-        arrivalOrder(line.rows.map((row) => ({ id: row.id, onLine: onLine.has(row.id), present: here.has(row.id), arrivedAt: row.arrivedAt }))),
-        teamSize * 2,
-      );
+      const gameOne = await gameOneTeams(tx, gameDay, line.rows, onLine, here, sizeFromHere);
       if (!gameOne) return { ok: false, error: "not_enough_here" };
-
-      const heights = await heightsFor(tx, gameOne.players);
-      const teams = tentativeTeams(
-        gameDay.id,
-        gameOne.players.map((id) => ({ id, heightIn: heights.get(id) ?? null })),
-      );
+      teamSize = gameOne.teamSize;
+      const { teams } = gameOne;
       const [game1] = await tx
         .insert(games)
         .values({
@@ -225,9 +218,11 @@ export async function undoLastResult(input: {
       .set({ courtState: "waiting" })
       .where(and(eq(lineEntries.gameDayId, gameDay.id), eq(lineEntries.courtState, "on_court")));
 
-    if (finished.number === 1 && !finished.teamsSetByAdmin) {
+    const gameOneSavedByTap = finished.number === 1 && !finished.teamsSetByAdmin && finished.scoreA === null && finished.scoreB === null;
+    if (gameOneSavedByTap) {
       // Game 1 was saved by the first tap; undoing it returns to the tentative teams.
-      // (A game 1 whose teams an admin set goes back on court instead, below.)
+      // (A game 1 that was on court before the tap, because an admin set its teams
+      // or someone kept score, goes back on court instead, below, score and all.)
       await tx.delete(games).where(eq(games.id, finished.id));
       await tx.update(gameDays).set({ status: "scheduled", teamMode: null }).where(eq(gameDays.id, gameDay.id));
     } else {
@@ -271,7 +266,7 @@ export async function setTeams(input: {
     if (gameDay.status === "canceled" || gameDay.status === "finished") return { ok: false, error: "game_day_closed" };
 
     const line = await loadLine(tx, gameDay.id);
-    const rules = await sizeRules(tx);
+    const rules = sizeRules(gameDay);
     const onLine = new Set(splitLine(line.entries, rules.rosterSize).ranked.map((entry) => entry.id));
     const here = new Set(line.rows.filter((row) => onLine.has(row.id) && row.attendance === "present").map((row) => row.id));
     const valid = validateTeams({ teamA: input.teamA, teamB: input.teamB, here, maxPerTeam: rules.rosterSize / 2 });
@@ -317,6 +312,92 @@ export async function setTeams(input: {
         .update(lineEntries)
         .set({ courtState: "waiting", queueKey: new Date(index), queueTiebreak: index })
         .where(eq(lineEntries.id, entryId));
+    }
+
+    await tx
+      .update(gameDays)
+      .set({ version: sql`${gameDays.version} + 1` })
+      .where(eq(gameDays.id, gameDay.id));
+    return { ok: true, value: { gameNumber: current?.number ?? 1 } };
+  });
+  return result ?? { ok: false, error: "game_day_not_found" };
+}
+
+/**
+ * Game 1's teams from the first arrivals: the same seeded draw every phone
+ * shows as the tentative teams. Null if not enough are here to play.
+ */
+async function gameOneTeams(
+  tx: Tx,
+  gameDay: { id: string },
+  rows: readonly { id: string; arrivedAt: Date | null }[],
+  onLine: ReadonlySet<string>,
+  here: ReadonlySet<string>,
+  teamSize: number | null,
+): Promise<{ teamSize: number; teams: FirstTeams; waiting: string[] } | null> {
+  if (teamSize === null) return null;
+  const gameOne = gameOneFromArrivals(
+    arrivalOrder(rows.map((row) => ({ id: row.id, onLine: onLine.has(row.id), present: here.has(row.id), arrivedAt: row.arrivedAt }))),
+    teamSize * 2,
+  );
+  if (!gameOne) return null;
+  const heights = await heightsFor(tx, gameOne.players);
+  const teams = tentativeTeams(
+    gameDay.id,
+    gameOne.players.map((id) => ({ id, heightIn: heights.get(id) ?? null })),
+  );
+  return { teamSize, teams, waiting: gameOne.waiting };
+}
+
+export type SetScoreError = ScoreError | "game_day_not_found" | "game_day_closed" | "stale" | "not_enough_here";
+
+/**
+ * The admin (or the game day's creator) keeps score for the game on court.
+ * Every phone shows it. Scoring game 1 before the first Who Won? tap saves
+ * game 1 on court with the tentative teams everyone was shown (so the score
+ * has a game to belong to). `gameNumber` guards against a stale screen.
+ */
+export async function setScore(input: {
+  code: string;
+  gameNumber: number;
+  scoreA: number;
+  scoreB: number;
+  now: Date;
+}): Promise<Result<{ gameNumber: number }, SetScoreError>> {
+  const valid = validateScore({ scoreA: input.scoreA, scoreB: input.scoreB });
+  if (!valid.ok) return valid;
+  const { scoreA, scoreB } = valid.value;
+
+  const result = await withLockedGameDay(input.code, async (tx, gameDay): Promise<Result<{ gameNumber: number }, SetScoreError>> => {
+    if (gameDay.status === "canceled" || gameDay.status === "finished") return { ok: false, error: "game_day_closed" };
+    const dayGames = await tx.select().from(games).where(eq(games.gameDayId, gameDay.id)).orderBy(asc(games.number));
+    const current = dayGames.find((game) => game.status === "playing");
+
+    if (current) {
+      if (current.number !== input.gameNumber) return { ok: false, error: "stale" };
+      await tx.update(games).set({ scoreA, scoreB }).where(eq(games.id, current.id));
+    } else {
+      if (dayGames.length > 0 || input.gameNumber !== 1) return { ok: false, error: "stale" };
+      const line = await loadLine(tx, gameDay.id);
+      const rules = sizeRules(gameDay);
+      const onLine = new Set(splitLine(line.entries, rules.rosterSize).ranked.map((entry) => entry.id));
+      const here = new Set(line.rows.filter((row) => onLine.has(row.id) && row.attendance === "present").map((row) => row.id));
+      const gameOne = await gameOneTeams(tx, gameDay, line.rows, onLine, here, nextTeamSize(here.size, gameDay.allowFourOnFour, rules));
+      if (!gameOne) return { ok: false, error: "not_enough_here" };
+
+      const [game1] = await tx
+        .insert(games)
+        .values({ gameDayId: gameDay.id, number: 1, teamSize: gameOne.teamSize, status: "playing", startedAt: input.now, scoreA, scoreB })
+        .returning({ id: games.id });
+      await tx.insert(gamePlayers).values([
+        ...gameOne.teams.teamA.map((lineEntryId) => ({ gameId: game1.id, lineEntryId, team: "A" as const })),
+        ...gameOne.teams.teamB.map((lineEntryId) => ({ gameId: game1.id, lineEntryId, team: "B" as const })),
+      ]);
+      await tx
+        .update(lineEntries)
+        .set({ courtState: "on_court" })
+        .where(inArray(lineEntries.id, [...gameOne.teams.teamA, ...gameOne.teams.teamB]));
+      await tx.update(gameDays).set({ status: "in_play", teamMode: gameOne.teams.mode }).where(eq(gameDays.id, gameDay.id));
     }
 
     await tx

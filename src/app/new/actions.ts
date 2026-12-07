@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { getCreator } from "@/lib/auth";
 import { appEnv } from "@/lib/env";
+import { DEFAULT_TEAM_SIZE } from "@/lib/line/constants";
 import {
   MAX_GAME_DAYS_PER_BATCH,
   MAX_WEEKS,
@@ -23,6 +24,8 @@ const createSchema = z.object({
     })
     .nullable(),
   location: z.record(z.string(), z.unknown()),
+  teamSize: z.union([z.literal(3), z.literal(4), z.literal(5)], "Pick 3 on 3, 4 on 4 or 5 on 5").default(DEFAULT_TEAM_SIZE),
+  isPublic: z.boolean().default(false),
 });
 
 // Validated separately from the union so each field gets its own message.

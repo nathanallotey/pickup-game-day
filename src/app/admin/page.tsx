@@ -7,6 +7,7 @@ import { PageSkeleton } from "@/components/admin/page-skeleton";
 import { requireAdmin } from "@/lib/auth";
 import { appEnv } from "@/lib/env";
 import { listUpcomingGameDays } from "@/lib/game-day/admin-load";
+import { gameTypeLabel } from "@/lib/line/game-size";
 import { formatGameDate, formatGameTime } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Admin · PickUp Game Day" };
@@ -48,6 +49,9 @@ async function AdminGameDays() {
                   <p className="font-bold">{formatGameDate(day.startsAt)}</p>
                   <p className="text-zinc-600 dark:text-zinc-400">
                     {formatGameTime(day.startsAt)} · {day.locationName}
+                  </p>
+                  <p className="text-sm text-zinc-500">
+                    {gameTypeLabel(day.teamSize)} · {day.isPublic ? "Public" : "Private"}
                   </p>
                   <p className="font-mono text-sm text-zinc-500">{day.code}</p>
                 </div>

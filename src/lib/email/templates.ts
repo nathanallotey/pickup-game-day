@@ -50,7 +50,7 @@ export function renderEmail(
   switch (kind) {
     case "confirmed":
       subject = `Game on: ${shortDate}, ${time}`;
-      headline = "We have 10. Game on!";
+      headline = `We have ${details.rosterSize ?? 10}. Game on!`;
       lines = [
         `Hi ${firstName}, the game is confirmed and you're in.`,
         "Can't make it anymore? Tap I'm Out on the game page so the next person gets your spot.",
@@ -78,7 +78,7 @@ export function renderEmail(
       subject = `You're in: ${shortDate}, ${time}`;
       headline = "You're in!";
       lines = [
-        `Hi ${firstName}, a spot opened and you moved up from the waiting list. You're in the first 10.`,
+        `Hi ${firstName}, a spot opened and you moved up from the waiting list. You're in the first ${details.rosterSize ?? 10}.`,
         "Can't make it? Tap I'm Out on the game page so the next person gets your spot.",
       ];
       button = "Open the game page";

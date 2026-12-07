@@ -78,7 +78,7 @@ describe("start time", () => {
     expect(startsAtFor("2026-11-04", "18:30").toISOString()).toBe("2026-11-05T00:30:00.000Z"); // CST
   });
 
-  it("RSVPs close 11:59 PM the night before", () => {
-    expect(rsvpClosesAt(startsAtFor("2026-11-04", "07:00")).toISOString()).toBe("2026-11-04T05:59:00.000Z");
+  it("RSVPs close 30 minutes before the start time (7:00 AM game → 6:30 AM same day)", () => {
+    expect(rsvpClosesAt(startsAtFor("2026-11-04", "07:00")).toISOString()).toBe("2026-11-04T12:30:00.000Z");
   });
 });

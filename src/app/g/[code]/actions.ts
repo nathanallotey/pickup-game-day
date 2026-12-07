@@ -17,7 +17,7 @@ export type ActionResult =
 const codeSchema = z.string().trim().min(10).max(40);
 
 const rsvpMessages: Record<RsvpServiceError, string> = {
-  rsvp_closed: "RSVPs for this game closed at 11:59 PM the night before.",
+  rsvp_closed: "RSVPs for this game closed 30 minutes before the start time.",
   game_day_closed: "This game day is over or was canceled.",
   game_day_not_found: "We couldn't find that game day.",
   guest_limit: "You can bring one +1.",

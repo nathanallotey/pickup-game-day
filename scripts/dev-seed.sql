@@ -35,7 +35,7 @@ select
   loc.id,
   days.day,
   (days.day + time '18:30') at time zone 'America/Chicago',
-  ((days.day - 1) + time '23:59') at time zone 'America/Chicago'
+  (days.day + time '18:00') at time zone 'America/Chicago'  -- RSVPs close 30 minutes before tip-off
 from days, loc
 on conflict (code) do nothing;
 

@@ -33,7 +33,7 @@ async function markPresent(tx: Tx, entryId: string, alreadyPresent: boolean, now
 
 /** Every write bumps the version (phones refresh) and keeps Confirmed in sync with the line. */
 async function touch(tx: Tx, gameDay: GameDayRow, entries: readonly LineEntry[]) {
-  const split = splitLine(entries, await rosterSize(tx));
+  const split = splitLine(entries, rosterSize(gameDay));
   await tx
     .update(gameDays)
     .set({ isConfirmed: split.isConfirmed, version: sql`${gameDays.version} + 1` })
@@ -55,7 +55,7 @@ export async function checkIn(input: {
     if (!canCheckIn(input.now, gameDay.startsAt)) return { ok: false, error: "check_in_closed" };
 
     const line = await loadLine(tx, gameDay.id);
-    const onLine = new Set(splitLine(line.entries, await rosterSize(tx)).ranked.map((entry) => entry.id));
+    const onLine = new Set(splitLine(line.entries, rosterSize(gameDay)).ranked.map((entry) => entry.id));
     const own = line.rows.find((row) => row.playerId === input.playerId);
     if (!own || !onLine.has(own.id)) return { ok: false, error: "not_on_line" };
 
@@ -81,7 +81,7 @@ export async function setAttendance(input: {
     const line = await loadLine(tx, gameDay.id);
     const row = line.rows.find((candidate) => candidate.id === input.entryId);
     if (!row) return { ok: false, error: "unknown_entry" };
-    const onLine = new Set(splitLine(line.entries, await rosterSize(tx)).ranked.map((entry) => entry.id));
+    const onLine = new Set(splitLine(line.entries, rosterSize(gameDay)).ranked.map((entry) => entry.id));
     if (!onLine.has(row.id)) return { ok: false, error: "not_on_line" };
 
     if (input.attendance === "present") {

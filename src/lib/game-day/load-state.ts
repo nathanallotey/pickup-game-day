@@ -1,8 +1,7 @@
 import "server-only";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { appSettings, gameDays, gamePlayers, games, lineEntries, locations, players } from "@/lib/db/schema";
-import { REDUCED_ROSTER_MIN, ROSTER_SIZE } from "@/lib/line/constants";
+import { gameDays, gamePlayers, games, lineEntries, locations, players } from "@/lib/db/schema";
 import { normalizeGameDayCode } from "@/lib/services/game-day";
 import { getPlayerSummary } from "@/lib/services/players";
 import { buildGameDayState, type GameDayState, type GamePlayerRow, type GameRow, type RosterRow } from "./public-state";
@@ -19,6 +18,8 @@ export async function loadGameDayState(code: string, viewerPlayerId: string | nu
         status: gameDays.status,
         version: gameDays.version,
         allowFourOnFour: gameDays.allowFourOnFour,
+        teamSize: gameDays.teamSize,
+        isPublic: gameDays.isPublic,
       },
       location: { name: locations.name, address: locations.address },
     })
@@ -61,6 +62,8 @@ export async function loadGameDayState(code: string, viewerPlayerId: string | nu
       winner: games.winner,
       teamSize: games.teamSize,
       teamsSetByAdmin: games.teamsSetByAdmin,
+      scoreA: games.scoreA,
+      scoreB: games.scoreB,
     })
     .from(games)
     .where(eq(games.gameDayId, found.gameDay.id));
@@ -71,10 +74,6 @@ export async function loadGameDayState(code: string, viewerPlayerId: string | nu
         .where(inArray(gamePlayers.gameId, dayGames.map((game) => game.id)))
     : [];
 
-  const [settings] = await db()
-    .select({ rosterSize: appSettings.rosterSize, reducedRosterMin: appSettings.reducedRosterMin })
-    .from(appSettings)
-    .limit(1);
   const viewer = viewerPlayerId ? await getPlayerSummary(viewerPlayerId) : null;
 
   return buildGameDayState({
@@ -83,8 +82,6 @@ export async function loadGameDayState(code: string, viewerPlayerId: string | nu
     rows,
     games: dayGames,
     gamePlayers: dayGamePlayers,
-    rosterSize: settings?.rosterSize ?? ROSTER_SIZE,
-    reducedRosterMin: settings?.reducedRosterMin ?? REDUCED_ROSTER_MIN,
     viewer,
     now: new Date(),
   });

@@ -1,16 +1,8 @@
-import { appZoneDateTime, toAppZone } from "../time";
-import { RSVP_CUTOFF_HOUR, RSVP_CUTOFF_MINUTE } from "./constants";
+import { RSVP_CLOSES_MINUTES_BEFORE } from "./constants";
 
-/** 11:59 PM Houston time on the day before the game's Houston date. */
+/** RSVPs close 30 minutes before the start time, so same-day RSVPs are allowed. */
 export function rsvpClosesAt(startsAt: Date): Date {
-  const local = toAppZone(startsAt);
-  return appZoneDateTime(
-    local.getFullYear(),
-    local.getMonth(),
-    local.getDate() - 1,
-    RSVP_CUTOFF_HOUR,
-    RSVP_CUTOFF_MINUTE,
-  );
+  return new Date(startsAt.getTime() - RSVP_CLOSES_MINUTES_BEFORE * 60_000);
 }
 
 /** New Yes votes (and new +1s) are allowed strictly before the cutoff. Saying No is always allowed. */

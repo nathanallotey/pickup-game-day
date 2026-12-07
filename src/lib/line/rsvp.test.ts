@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { splitLine } from "./order";
-import { addGuest, diffLine, removeGuest, sayNo, sayYes } from "./rsvp";
+import { addGuest, diffLine, diffRosterChange, removeGuest, sayNo, sayYes } from "./rsvp";
 import { OPEN_UNTIL, at, ids, unwrap, yesInOrder } from "./test-helpers";
 import type { LineEntry } from "./types";
 
@@ -184,7 +184,7 @@ describe("+1 guests", () => {
   });
 });
 
-describe("after the 11:59 PM cutoff", () => {
+describe("after the cutoff (30 minutes before tip-off)", () => {
   const cutoff = new Date("2026-11-04T05:59:00Z");
   const afterCutoff = new Date("2026-11-04T06:30:00Z");
 
@@ -205,5 +205,31 @@ describe("after the 11:59 PM cutoff", () => {
   it("still lets people drop, and the line still moves up", () => {
     const { change } = drop(yesInOrder(11), "p01");
     expect(change.events).toContainEqual({ type: "moved_up", entryId: "p11" });
+  });
+});
+
+describe("changing the game type re-splits the line", () => {
+  it("5 on 5 → 4 on 4 with 9 Yes: confirms the game day; 9th is now waiting", () => {
+    const change = diffRosterChange(yesInOrder(9), 10, 8);
+    expect(change.before.isConfirmed).toBe(false);
+    expect(change.after.isConfirmed).toBe(true);
+    expect(change.events).toContainEqual({ type: "became_confirmed" });
+    expect(ids(change.after.waiting)).toEqual(["p09"]);
+    expect(change.events.some((event) => event.type === "dropped_from_in")).toBe(false);
+  });
+
+  it("3 on 3 → 5 on 5 with 8 Yes: waiting players move up and the game day unconfirms", () => {
+    const change = diffRosterChange(yesInOrder(8), 6, 10);
+    expect(change.events).toContainEqual({ type: "became_unconfirmed" });
+    expect(change.events).toContainEqual({ type: "moved_up", entryId: "p07" });
+    expect(change.events).toContainEqual({ type: "moved_up", entryId: "p08" });
+    expect(change.after.needed).toBe(2);
+  });
+
+  it("5 on 5 → 4 on 4 with 12 Yes: 9th and 10th go to waiting, nobody drops", () => {
+    const change = diffRosterChange(yesInOrder(12), 10, 8);
+    expect(change.events).toContainEqual({ type: "bumped_to_waiting", entryId: "p09" });
+    expect(change.events).toContainEqual({ type: "bumped_to_waiting", entryId: "p10" });
+    expect(change.events.some((event) => event.type === "dropped_from_in")).toBe(false);
   });
 });
