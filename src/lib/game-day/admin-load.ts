@@ -108,7 +108,7 @@ export type AdminGameDay = {
   line: AdminLine;
   /** Teams, Up Next and today's results: the same view players see. */
   court: PublicCourt;
-  /** Registered players not on the line, for adding a walk-in. Names only. */
+  /** Registered players not on the line, for Add a player. Names only. */
   walkInCandidates: { playerId: string; name: string }[];
 };
 

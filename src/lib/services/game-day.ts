@@ -79,6 +79,8 @@ export async function saveLine(
   after: readonly LineEntry[],
   identities: ReadonlyMap<string, EntryIdentity>,
   now: Date,
+  /** For entries an admin or creator adds by hand: marks new rows as added (source walk_in). */
+  added?: { addedByAdminId: string | null },
 ): Promise<SavedLineChange> {
   const beforeById = new Map(before.rows.map((row) => [row.id, row]));
 
@@ -99,6 +101,7 @@ export async function saveLine(
         response: entry.response,
         lineKey: entry.lineKey,
         respondedAt: now,
+        ...(added ? { source: "walk_in" as const, addedByAdminId: added.addedByAdminId } : {}),
       });
       continue;
     }

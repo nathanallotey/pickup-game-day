@@ -117,8 +117,8 @@ All tables: `id uuid pk default gen_random_uuid()`, `created_at timestamptz defa
 | player_id | uuid null → players | null for a +1 guest |
 | first_name, last_name | text null | only for people without a player record: +1 guests and name-only walk-ins |
 | host_entry_id | uuid null → line_entries | the entry that brought this guest |
-| source | enum `rsvp \| walk_in` | walk-ins are added by an admin on game day, even after cutoff |
-| added_by_admin_id | uuid null | set for walk-ins |
+| source | enum `rsvp \| walk_in` | `walk_in` = added by hand by an admin or the creator (any time, even after cutoff) |
+| added_by_admin_id | uuid null | the admin who added them (null if the creator did) |
 | response | enum `yes \| no` | walk-ins are `yes` |
 | line_key | timestamptz null | when they (last) said Yes; a guest's is the moment the guest was added |
 | arrived_at | timestamptz null | set when they tap "I'm here" (or an admin marks them present) |
@@ -173,7 +173,7 @@ src/lib/line/            ← PURE. No DB, no Date.now(), no Math.random() — al
   rsvp.ts                applyYes / applyNo / addGuest / removeGuest → { nextState, events[] }
                          events: became_confirmed, became_unconfirmed, dropped_from_in, moved_up(entryId)
   cutoff.ts              rsvpClosesAt(startsAt), canSayYes(now, gameDay)
-  arrival.ts             canCheckIn(now, gameDay), checkIn(entry, now), markNoShow, addWalkIn
+  arrival.ts             canCheckIn(now, gameDay), checkIn(entry, now), markNoShow
   teams.ts               shouldBalanceByHeight(players) (≥7 of 10 with height),
                          fillMissingHeights(players) (group average),
                          snakeDraft(sortedByHeight), randomTeams(rng)
@@ -186,7 +186,7 @@ src/lib/line/            ← PURE. No DB, no Date.now(), no Math.random() — al
 src/lib/services/        ← the ONLY code that writes game state
   game-day.ts            withGameDayLock(id, fn): BEGIN; SELECT … FOR UPDATE; load; fn; persist; version++; COMMIT
   rsvp.ts                sayYes, sayNo, addGuest… → returns events for emailing
-  arrival.ts             checkIn (player, or host for their guest), setAttendance, addWalkIn
+  arrival.ts             checkIn (player, or host for their guest), setAttendance, addPlayer
   court.ts               startGame(teamSize), recordWinner, setTeams (admin picks teams)
 
 src/app/**/actions.ts    ← thin Server Actions: validate (zod) → identify caller → call service → after(sendEmails)

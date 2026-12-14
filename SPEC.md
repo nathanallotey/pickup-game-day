@@ -33,7 +33,8 @@ These are the rules the app enforces. The same text goes into Claude Code as the
 **Arrival and attendance (game day)**
 
 *   Players tap "I'm here" when they arrive at the gym. The app records the time. Arrival order sets the playing order.
-*   Admins confirm whether each player who said Yes actually showed up.
+*   Admins (and the game day's creator) confirm whether each player who said Yes actually showed up.
+*   Admins and the creator can add people by hand at any time, before or on the day, even after the cutoff: a registered player or a new person by name. They go to the end of the RSVP line like a new Yes. Their check-in stays pending ("Not here yet") until they tap I'm here or are marked here, unless the person adding them ticks "They're here now".
 *   Someone who shows up without an RSVP can be added to the game day by an admin, even after the cutoff.
 
 **Teams**
@@ -60,7 +61,7 @@ These are the rules the app enforces. The same text goes into Claude Code as the
 | Where a +1 lands in line | End of the line at the moment they're added. One guest per player |
 | "Most players entered height" | 7 or more of the first 10 |
 | How height balancing works | Sort tallest to shortest, then snake draft (A, B, B, A, A, B...). Missing heights count as the group's average |
-| After the cutoff (30 minutes before start) | New Yes votes are blocked. Dropping out is still allowed and still moves the line up. Admins can still add walk-ins |
+| After the cutoff (30 minutes before start) | New Yes votes are blocked. Dropping out is still allowed and still moves the line up. Admins and the creator can still add players |
 | Fewer than 10 | Page shows "Not confirmed". No email sent. With 8 or 9 present, admins can choose 4 on 4 |
 | Identity check | None for RSVPs. Phone or email is trusted without a code |
 | Login | Admins, and players creating game days, sign in with an emailed magic link. Players never need to log in to RSVP |

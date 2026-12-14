@@ -6,7 +6,7 @@ import { gameDays, lineEntries } from "@/lib/db/schema";
 import { canCheckIn } from "@/lib/line/arrival";
 import { splitLine } from "@/lib/line/order";
 import type { LineEntry, Result } from "@/lib/line/types";
-import { loadLine, rosterSize, withLockedGameDay, type GameDayRow } from "./game-day";
+import { loadLine, rosterSize, saveLine, withLockedGameDay, type EntryIdentity, type GameDayRow } from "./game-day";
 
 export type ArrivalError =
   | "game_day_not_found"
@@ -97,54 +97,40 @@ export async function setAttendance(input: {
 }
 
 /**
- * Admin adds someone who showed up without an RSVP, even after the cutoff:
- * a registered player, or just a name. They're on the line and here, at the
- * end of the arrival order.
+ * An admin (or the game day's creator) adds someone by hand, any time, even
+ * after the RSVP cutoff: a registered player, or just a name. They go to the
+ * end of the RSVP line like a new Yes (so the game day may confirm and the
+ * usual emails go out). With `checkIn` they're also marked here now, at the
+ * end of the arrival order; without it their check-in stays pending until
+ * they tap "I'm here" or someone marks them here on the day.
  */
-export async function addWalkIn(input: {
+export async function addPlayer(input: {
   code: string;
-  who: { playerId: string } | { firstName: string; lastName: string };
-  adminId: string;
+  who: EntryIdentity;
+  checkIn: boolean;
+  /** The admin who added them; null when the game day's creator did. */
+  adminId: string | null;
   now: Date;
-}): Promise<ArrivalResult> {
-  const result = await withLockedGameDay(input.code, async (tx, gameDay): Promise<ArrivalResult> => {
-    if (!isActive(gameDay)) return { ok: false, error: "game_day_closed" };
-    const line = await loadLine(tx, gameDay.id);
-    const here = {
-      response: "yes" as const,
-      lineKey: input.now,
-      respondedAt: input.now,
-      attendance: "present" as const,
-      arrivedAt: input.now,
-      queueKey: input.now,
-      queueTiebreak: 0,
-      courtState: "waiting" as const,
-      addedByAdminId: input.adminId,
-    };
+}): Promise<Result<{ entryId: string; queuedEmailIds: string[] }, ArrivalError>> {
+  const result = await withLockedGameDay(
+    input.code,
+    async (tx, gameDay): Promise<Result<{ entryId: string; queuedEmailIds: string[] }, ArrivalError>> => {
+      if (!isActive(gameDay)) return { ok: false, error: "game_day_closed" };
+      const line = await loadLine(tx, gameDay.id);
+      const playerId = "playerId" in input.who ? input.who.playerId : null;
+      const existing = playerId ? line.rows.find((row) => row.playerId === playerId) : undefined;
+      if (existing?.response === "yes") return { ok: false, error: "already_on_line" };
 
-    let entryId: string;
-    let entries: LineEntry[];
-    const existing = "playerId" in input.who ? line.rows.find((row) => row.playerId === (input.who as { playerId: string }).playerId) : undefined;
-    if (existing) {
-      if (existing.response === "yes") return { ok: false, error: "already_on_line" };
-      await tx.update(lineEntries).set(here).where(eq(lineEntries.id, existing.id));
-      entryId = existing.id;
-      entries = line.entries.map((entry) => (entry.id === existing.id ? { ...entry, response: "yes", lineKey: input.now } : entry));
-    } else {
-      entryId = randomUUID();
-      await tx.insert(lineEntries).values({
-        id: entryId,
-        gameDayId: gameDay.id,
-        source: "walk_in",
-        ...("playerId" in input.who
-          ? { playerId: input.who.playerId }
-          : { firstName: input.who.firstName, lastName: input.who.lastName }),
-        ...here,
+      const entryId = existing?.id ?? randomUUID();
+      const after: LineEntry[] = existing
+        ? line.entries.map((entry) => (entry.id === entryId ? { ...entry, response: "yes", lineKey: input.now } : entry))
+        : [...line.entries, { id: entryId, hostEntryId: null, response: "yes", lineKey: input.now }];
+      const saved = await saveLine(tx, gameDay, line, after, new Map([[entryId, input.who]]), input.now, {
+        addedByAdminId: input.adminId,
       });
-      entries = [...line.entries, { id: entryId, hostEntryId: null, response: "yes", lineKey: input.now }];
-    }
-    await touch(tx, gameDay, entries);
-    return { ok: true, value: { entryId } };
-  });
-  return result ?? notFound;
+      if (input.checkIn) await markPresent(tx, entryId, existing?.attendance === "present", input.now);
+      return { ok: true, value: { entryId, queuedEmailIds: saved.queuedEmailIds } };
+    },
+  );
+  return result ?? { ok: false, error: "game_day_not_found" };
 }

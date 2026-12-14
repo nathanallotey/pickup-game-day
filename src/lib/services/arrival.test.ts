@@ -1,5 +1,5 @@
 /**
- * Service tests for "I'm here", the admin attendance checklist and walk-ins,
+ * Service tests for "I'm here", the admin attendance checklist and adding players by hand,
  * against an in-memory Postgres running the real migrations.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -52,6 +52,12 @@ async function state(code: string, viewer: string | null = null): Promise<GameDa
   const result = await loadState.loadGameDayState(code, viewer);
   if (!result) throw new Error(`no game day ${code}`);
   return result;
+}
+async function setTeamSize(code: string, teamSize: number) {
+  await database.db.query(`update game_days set team_size = $2 where code = $1`, [code, teamSize]);
+}
+async function giveEmail(n: number) {
+  await database.db.query(`update players set email = $1 where first_name = $2`, [`p${n}@example.com`, `P${n}`]);
 }
 const names = (players: { name: string }[]) => players.map((p) => p.name.replace(" T.", ""));
 const checkIn = async (code: string, n: number, who: "self" | "guest" = "self") =>
@@ -135,18 +141,59 @@ describe("admin attendance and walk-ins", () => {
     await checkIn(code, 1);
     await database.db.query(`update line_entries set response = 'no' where id = $1`, [await entryId(code, 2)]);
 
-    const registered = await arrival.addWalkIn({ code, who: { playerId: await playerId(2) }, adminId, now: new Date() });
+    const registered = await arrival.addPlayer({ code, who: { playerId: await playerId(2) }, checkIn: true, adminId, now: new Date() });
     expect(registered.ok).toBe(true);
-    const newcomer = await arrival.addWalkIn({ code, who: { firstName: "Walk", lastName: "Inn" }, adminId, now: new Date() });
+    const newcomer = await arrival.addPlayer({ code, who: { firstName: "Walk", lastName: "Inn" }, checkIn: true, adminId, now: new Date() });
     expect(newcomer.ok).toBe(true);
 
     const { gameDay } = await state(code);
     expect(gameDay.count).toBe(3);
     expect(names(gameDay.court.here)).toEqual(["P1", "P2", "Walk I."]);
 
-    expect(await arrival.addWalkIn({ code, who: { playerId: await playerId(1) }, adminId, now: new Date() })).toEqual({
+    expect(await arrival.addPlayer({ code, who: { playerId: await playerId(1) }, checkIn: true, adminId, now: new Date() })).toEqual({
       ok: false,
       error: "already_on_line",
     });
+  });
+
+  it("adds players ahead of time without checking them in", async () => {
+    const code = "20261216-MDYMCA";
+    await seedGameDay(database.db, code, 8, 0); // starts days from now
+    await setTeamSize(code, 5);
+    const p9 = await playerId(9);
+    await giveEmail(9);
+
+    // A creator (no admin id) adds a registered player and a name-only newcomer.
+    const registered = await arrival.addPlayer({ code, who: { playerId: p9 }, checkIn: false, adminId: null, now: new Date() });
+    expect(registered.ok).toBe(true);
+    const newcomer = await arrival.addPlayer({ code, who: { firstName: "Early", lastName: "Bird" }, checkIn: false, adminId, now: new Date() });
+    expect(newcomer.ok).toBe(true);
+    if (!registered.ok || !newcomer.ok) return;
+
+    const { gameDay } = await state(code);
+    expect(gameDay).toMatchObject({ count: 10, isConfirmed: true });
+    expect(names(gameDay.inLine.slice(-2))).toEqual(["P9", "Early B."]);
+    expect(gameDay.court.here).toHaveLength(0);
+
+    const { rows } = await database.db.query<{ attendance: string; arrived_at: Date | null; source: string; added_by_admin_id: string | null }>(
+      `select attendance, arrived_at, source, added_by_admin_id from line_entries where id = any($1::uuid[]) order by first_name nulls first`,
+      [[registered.value.entryId, newcomer.value.entryId]],
+    );
+    expect(rows).toEqual([
+      { attendance: "unknown", arrived_at: null, source: "walk_in", added_by_admin_id: null },
+      { attendance: "unknown", arrived_at: null, source: "walk_in", added_by_admin_id: adminId },
+    ]);
+    // Reaching 10 by hand confirms the game day like any Yes, so the Confirmed email queues.
+    expect(newcomer.value.queuedEmailIds.length).toBeGreaterThan(0);
+  });
+
+  it("a registered player added ahead of time checks themselves in on the day", async () => {
+    const code = "20261217-MDYMCA";
+    await gameDayStartingSoon(code, 2);
+    expect((await arrival.addPlayer({ code, who: { playerId: await playerId(3) }, checkIn: false, adminId, now: new Date() })).ok).toBe(true);
+    expect((await state(code)).gameDay.court.here).toHaveLength(0);
+
+    expect((await checkIn(code, 3)).ok).toBe(true);
+    expect(names((await state(code)).gameDay.court.here)).toEqual(["P3"]);
   });
 });

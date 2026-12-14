@@ -1,10 +1,10 @@
 "use server";
 
 import { z } from "zod";
-import { getAdminSession, getGameDayManager, type GameDayManager } from "@/lib/auth";
+import { getAdminSession, getGameDayManager } from "@/lib/auth";
 import { loadAdminGameDay, type AdminGameDay } from "@/lib/game-day/admin-load";
 import { removeFromLine, restoreToLine, type AdminLineServiceError } from "@/lib/services/admin-line";
-import { addWalkIn, setAttendance, type ArrivalError } from "@/lib/services/arrival";
+import { addPlayer, setAttendance, type ArrivalError } from "@/lib/services/arrival";
 import {
   recordWinner,
   setFourOnFour,
@@ -54,13 +54,12 @@ async function lineAction(
 
 /** Take a player (or a +1) off the line. Their +1 goes too. */
 /**
- * The fresh manage-page state for whoever is running the court. Creators get
- * the same view minus the walk-in picker (it lists every registered player).
+ * The fresh manage-page state for whoever is running the game day. Admins and
+ * creators see the same view (names only; the add-player picker lists
+ * registered players by name).
  */
-async function loadFor(manager: GameDayManager | null, code: string): Promise<AdminGameDay | undefined> {
-  const gameDay = await loadAdminGameDay(code);
-  if (!gameDay) return undefined;
-  return manager?.kind === "admin" ? gameDay : { ...gameDay, walkInCandidates: [] };
+async function loadFor(code: string): Promise<AdminGameDay | undefined> {
+  return (await loadAdminGameDay(code)) ?? undefined;
 }
 
 export async function removeEntryAction(code: string, entryId: string): Promise<LineActionResult> {
@@ -91,7 +90,7 @@ export async function recordWinnerAction(code: string, gameNumber: number, winne
   const manager = await getGameDayManager(input.code);
   if (!manager) return notManager;
   const result = await recordWinner({ ...input, now: new Date(), rng: Math.random });
-  const gameDay = await loadFor(manager, input.code);
+  const gameDay = await loadFor(input.code);
   if (!result.ok) return { ok: false, error: winnerErrors[result.error], gameDay };
   if (!gameDay) return { ok: false, error: winnerErrors.game_day_not_found };
   return { ok: true, gameDay };
@@ -109,7 +108,7 @@ export async function undoResultAction(code: string, finishedGame: number): Prom
   const manager = await getGameDayManager(input.code);
   if (!manager) return notManager;
   const result = await undoLastResult(input);
-  const gameDay = await loadFor(manager, input.code);
+  const gameDay = await loadFor(input.code);
   if (!result.ok) return { ok: false, error: undoErrors[result.error], gameDay };
   if (!gameDay) return { ok: false, error: undoErrors.game_day_not_found };
   return { ok: true, gameDay };
@@ -119,29 +118,30 @@ const arrivalErrors: Record<ArrivalError, string> = {
   game_day_not_found: "We couldn't find that game day.",
   game_day_closed: "This game day is over or was canceled.",
   check_in_closed: "Check-in is closed.",
-  not_on_line: "They're not on the line. Add them as a walk-in instead.",
+  not_on_line: "They're not on the line. Add them as a player instead.",
   no_guest: "They don't have a +1.",
   unknown_entry: "That player isn't on this game day anymore.",
   already_on_line: "They're already on the line. Mark them here instead.",
 };
 
-/** Attendance checklist: mark someone here (joins the court line now) or a no-show. */
+/** Attendance checklist (admins and the creator): mark someone here (joins the court line now) or a no-show. */
 export async function setAttendanceAction(
   code: string,
   entryId: string,
   attendance: "present" | "no_show",
 ): Promise<LineActionResult> {
-  if (!(await getAdminSession())) return notAdmin;
   const input = idsSchema.extend({ attendance: z.enum(["present", "no_show"]) }).parse({ code, entryId, attendance });
+  const manager = await getGameDayManager(input.code);
+  if (!manager) return notManager;
   const result = await setAttendance({ ...input, now: new Date() });
-  const gameDay = (await loadAdminGameDay(input.code)) ?? undefined;
+  const gameDay = await loadFor(input.code);
   if (!result.ok) return { ok: false, error: arrivalErrors[result.error], gameDay };
   if (!gameDay) return { ok: false, error: arrivalErrors.game_day_not_found };
   return { ok: true, gameDay };
 }
 
-const walkInSchema = z.object({
-  code: z.string().trim().min(10).max(40),
+const addPlayerSchema = z.object({
+  code: codeSchema,
   who: z.union([
     z.object({ playerId: z.uuid() }),
     z.object({
@@ -149,16 +149,21 @@ const walkInSchema = z.object({
       lastName: z.string().trim().min(1, "Enter a last name").max(50),
     }),
   ]),
+  checkIn: z.boolean(),
 });
 
-/** Add someone who showed up without an RSVP (any time, even after the cutoff). */
-export async function addWalkInAction(code: string, who: unknown): Promise<LineActionResult> {
-  const admin = await getAdminSession();
-  if (!admin) return notAdmin;
-  const parsed = walkInSchema.safeParse({ code, who });
+/**
+ * Admins and the creator add someone by hand (any time, even after the cutoff):
+ * a registered player or just a name. Check-in stays pending unless `checkIn`.
+ */
+export async function addPlayerAction(code: string, who: unknown, checkIn: boolean): Promise<LineActionResult> {
+  const parsed = addPlayerSchema.safeParse({ code, who, checkIn });
   if (!parsed.success) return { ok: false, error: "Pick a player or enter a first and last name." };
-  const result = await addWalkIn({ ...parsed.data, adminId: admin.adminId, now: new Date() });
-  const gameDay = (await loadAdminGameDay(parsed.data.code)) ?? undefined;
+  const manager = await getGameDayManager(parsed.data.code);
+  if (!manager) return notManager;
+  const result = await addPlayer({ ...parsed.data, adminId: manager.kind === "admin" ? manager.adminId : null, now: new Date() });
+  sendAfter(result);
+  const gameDay = await loadFor(parsed.data.code);
   if (!result.ok) return { ok: false, error: arrivalErrors[result.error], gameDay };
   if (!gameDay) return { ok: false, error: arrivalErrors.game_day_not_found };
   return { ok: true, gameDay };
@@ -170,7 +175,7 @@ export async function setFourOnFourAction(code: string, enabled: boolean): Promi
   const manager = await getGameDayManager(input.code);
   if (!manager) return notManager;
   const result = await setFourOnFour(input);
-  const gameDay = await loadFor(manager, input.code);
+  const gameDay = await loadFor(input.code);
   if (!result.ok || !gameDay) return { ok: false, error: "We couldn't find that game day.", gameDay };
   return { ok: true, gameDay };
 }
@@ -203,7 +208,7 @@ export async function setTeamsAction(
   const manager = await getGameDayManager(input.code);
   if (!manager) return notManager;
   const result = await setTeams({ ...input, now: new Date() });
-  const gameDay = await loadFor(manager, input.code);
+  const gameDay = await loadFor(input.code);
   if (!result.ok) return { ok: false, error: setTeamsErrors[result.error], gameDay };
   if (!gameDay) return { ok: false, error: setTeamsErrors.game_day_not_found };
   return { ok: true, gameDay };
@@ -231,7 +236,7 @@ export async function setScoreAction(code: string, gameNumber: number, scoreA: n
   const manager = await getGameDayManager(parsed.data.code);
   if (!manager) return notManager;
   const result = await setScore({ ...parsed.data, now: new Date() });
-  const gameDay = await loadFor(manager, parsed.data.code);
+  const gameDay = await loadFor(parsed.data.code);
   if (!result.ok) return { ok: false, error: scoreErrors[result.error], gameDay };
   if (!gameDay) return { ok: false, error: scoreErrors.game_day_not_found };
   return { ok: true, gameDay };

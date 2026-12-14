@@ -25,12 +25,11 @@ export default function ManageGameDayPage({ params }: PageProps<"/admin/g/[code]
 
 async function ManageGameDay({ params }: { params: PageProps<"/admin/g/[code]">["params"] }) {
   const { code } = await params;
-  // Admins, or the player who created this game day (they run the court only).
+  // Admins, or the player who created this game day (court, attendance and adding players; no line fixes or settings).
   const manager = await requireGameDayManager(code, `/admin/g/${code}`);
-  const loaded = await loadAdminGameDay(code);
-  if (!loaded) notFound();
+  const gameDay = await loadAdminGameDay(code);
+  if (!gameDay) notFound();
   const isAdmin = manager.kind === "admin";
-  const gameDay = isAdmin ? loaded : { ...loaded, walkInCandidates: [] };
   const shareUrl = new URL(`/g/${gameDay.code}`, appEnv().NEXT_PUBLIC_APP_URL).toString();
 
   return (
