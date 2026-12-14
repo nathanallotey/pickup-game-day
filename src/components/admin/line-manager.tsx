@@ -5,6 +5,7 @@ import { removeEntryAction, restoreEntryAction, setAttendanceAction, type LineAc
 import type { AdminEntry } from "@/lib/game-day/admin-view";
 import type { AdminGameDay } from "@/lib/game-day/admin-load";
 import { formatGameTime } from "@/lib/time";
+import { DeleteGameDay } from "./delete-game-day";
 import { GameDaySettings } from "./game-day-settings";
 import { WalkInForm } from "./walk-in-form";
 import { WhoWon } from "./who-won";
@@ -223,6 +224,7 @@ export function LineManager({ initial, role = "admin" }: { initial: AdminGameDay
           />
         </>
       ) : null}
+      <DeleteGameDay code={gameDay.code} yesCount={line.inLine.length + line.waiting.length} gamesPlayed={gameDay.court.history.length} />
     </div>
   );
 }

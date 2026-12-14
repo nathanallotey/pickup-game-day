@@ -16,10 +16,12 @@ const realtimeConfigured = Boolean(publicEnv.supabaseUrl && publicEnv.supabaseAn
  *  - Refetch when the tab comes back to the foreground or the network returns
  *    (phones drop sockets when asleep).
  *  - Poll every 20s whenever Realtime isn't connected.
+ *  - A 404 (or a Realtime DELETE of this row) means the game day was deleted.
  * Older responses never overwrite newer ones (compared by game day version).
  */
 export function useLiveGameDay(initial: GameDayState) {
   const [state, setState] = useState(initial);
+  const [deleted, setDeleted] = useState(false);
   const [connection, setConnection] = useState<Connection>(realtimeConfigured ? "connecting" : "polling");
   const versionRef = useRef(initial.gameDay.version);
   const { id, code } = initial.gameDay;
@@ -33,6 +35,10 @@ export function useLiveGameDay(initial: GameDayState) {
   const refetch = useCallback(async () => {
     try {
       const response = await fetch(`/api/g/${encodeURIComponent(code)}/state`, { cache: "no-store" });
+      if (response.status === 404) {
+        setDeleted(true);
+        return;
+      }
       if (!response.ok) return;
       const next = (await response.json()) as GameDayState;
       if (next.gameDay.version >= versionRef.current) {
@@ -52,6 +58,10 @@ export function useLiveGameDay(initial: GameDayState) {
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "game_days", filter: `id=eq.${id}` }, (payload) => {
         const version = (payload.new as { version?: unknown }).version;
         if (typeof version !== "number" || version > versionRef.current) void refetch();
+      })
+      // DELETE events can't be filtered and carry only the primary key, so match the id here.
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "game_days" }, (payload) => {
+        if ((payload.old as { id?: unknown }).id === id) void refetch();
       })
       .subscribe((status) => {
         if (status === "SUBSCRIBED") {
@@ -88,5 +98,5 @@ export function useLiveGameDay(initial: GameDayState) {
     return () => window.clearInterval(timer);
   }, [connection, refetch]);
 
-  return { state, replace, connection };
+  return { state, replace, connection, deleted };
 }

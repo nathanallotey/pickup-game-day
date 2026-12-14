@@ -4,7 +4,7 @@ These are the rules the app enforces. The same text goes into Claude Code as the
 
 **Game days**
 
-*   An admin (Nathan plus up to a few co-admins) creates a game day with a date, start time, location, and game type: 3 on 3 (needs 6 to confirm), 4 on 4 (needs 8), or 5 on 5 (needs 10). Admins can change the game type later.
+*   An admin (Nathan plus up to a few co-admins) creates a game day with a date, start time, location, and game type: 3 on 3 (needs 6 to confirm), 4 on 4 (needs 8), or 5 on 5 (needs 10). Admins can change the game type later. Admins and the player who created a game day can delete it for good (after a confirm step); its line, games and scores go with it, nobody is emailed, and the link stops working.
 *   The creator picks whether the game day is private (only people with the link) or public. Public game days are also listed on the Active Game Days page (`/active-gamedays`) while RSVPs are open. Default location: M.D. Anderson YMCA, 705 Cavalcade St, Houston, TX 77009.
 *   Each game day gets a code in the format `YYYYMMDD-LOCATIONCODE`, for example `20261104-MDYMCA`. Admins type the location code when they add a location.
 *   If more than one game day is at the same location on the same date, codes get a two-digit number: `20261103-MDYMCA-01`, `20261103-MDYMCA-02`.

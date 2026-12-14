@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { forgetThisDevice, imHere, removePlusOne, setResponse, type ActionResult } from "@/app/g/[code]/actions";
 import type { GameDayState, Viewer } from "@/lib/game-day/public-state";
@@ -14,7 +15,7 @@ import { useLiveGameDay, type Connection } from "./use-live-game-day";
 type Message = { tone: "error" | "info"; text: string };
 
 export function GameDayLive({ initialState }: { initialState: GameDayState }) {
-  const { state, replace, connection } = useLiveGameDay(initialState);
+  const { state, replace, connection, deleted } = useLiveGameDay(initialState);
   const { gameDay, viewer } = state;
   const [pending, startTransition] = useTransition();
   const [message, setMessage] = useState<Message | null>(null);
@@ -51,6 +52,22 @@ export function GameDayLive({ initialState }: { initialState: GameDayState }) {
     startTransition(async () => {
       handle(await setResponse(gameDay.code, response));
     });
+  }
+
+  if (deleted) {
+    return (
+      <div className="flex flex-col gap-4">
+        <p className="text-sm font-semibold uppercase tracking-wide text-orange-600">PickUp Game Day</p>
+        <h1 className="text-3xl font-bold tracking-tight">{formatGameDate(gameDay.startsAt)}</h1>
+        <Banner tone="info">This game day was deleted. Check the group text for the next one.</Banner>
+        <Link
+          href="/active-gamedays"
+          className="flex h-12 items-center justify-center rounded-2xl border-2 border-zinc-300 font-semibold dark:border-zinc-700"
+        >
+          See active game days
+        </Link>
+      </div>
+    );
   }
 
   const active = gameDay.status === "scheduled" || gameDay.status === "in_play";

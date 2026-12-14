@@ -16,6 +16,7 @@ import {
   type SetTeamsError,
   type UndoError,
 } from "@/lib/services/court";
+import { deleteGameDay } from "@/lib/services/delete-game-day";
 import { updateGameDaySettings, type UpdateGameDayError } from "@/lib/services/game-day-settings";
 import { setPlayersCanCreateGames } from "@/lib/services/settings";
 import { sendAfter, sendEmail } from "@/lib/email/send";
@@ -258,6 +259,20 @@ export async function updateGameDayAction(code: string, teamSize: number, isPubl
   if (!result.ok) return { ok: false, error: updateErrors[result.error], gameDay };
   if (!gameDay) return { ok: false, error: updateErrors.game_day_not_found };
   return { ok: true, gameDay };
+}
+
+/**
+ * Delete a game day for good (admins, or the player who created it). Its line,
+ * games and scores go with it, and nobody is emailed. Returns where to go next.
+ */
+export async function deleteGameDayAction(code: string): Promise<{ ok: true; redirectTo: string } | { ok: false; error: string }> {
+  const parsed = codeSchema.safeParse(code);
+  if (!parsed.success) return { ok: false, error: "We couldn't find that game day." };
+  const manager = await getGameDayManager(parsed.data);
+  if (!manager) return notManager;
+  const result = await deleteGameDay({ code: parsed.data });
+  if (!result.ok) return { ok: false, error: "That game day was already deleted." };
+  return { ok: true, redirectTo: manager.kind === "admin" ? "/admin" : "/new" };
 }
 
 export async function setPlayersCanCreateGamesAction(enabled: boolean): Promise<{ ok: boolean; enabled: boolean; error?: string }> {
